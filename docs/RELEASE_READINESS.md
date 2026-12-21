@@ -9,7 +9,7 @@
 - **Debug + release JVM birim testleri:** Her varyantta **866/866 PASS** (toplam 1.732), 0 hata, 0 atlama. Release JVM testleri AGP 9 varsayılanı nedeniyle kapanmıştı; `android.onlyEnableUnitTestForTheTestedBuildType=false` ile geri açıldı.
 - **Lint:** **0 hata**; debug **87**, release **88** uyarı, 3'er öneri; uyarılar bastırılmadı.
 - **Release APK ve AAB:** ARM-only, v2 imzalı, sertifika SHA-256 `9d9164ef8c679f2909e2a851d1327839c684cad238ca0932488a9f8d0f622427` (`0.7.1` ile aynı); `zipalign -c -P 16 4`, 16 KB ELF LOAD, probe asset yokluğu ve fastlane metadata (`changelogs/10.txt`) **PASS**.
-- **Instrumentation:** Yerelde yeniden çalıştırılmadı; `v0.8.0` etiketi uzak Full CI x86_64 API 35 emülatör koşusunu tetikler.
+- **Instrumentation:** `v0.8.0` etiket koşusu (`b060acf`) iki denemede `connectedDebugAndroidTest` adımında kırmızıydı; o sırada rapor adımları başarısızlıkta atlandığı için test adı görünmedi. Rapor adımları `always()` ile düzeltildikten sonra (`87fddfb`, uygulama kodu `v0.8.0` ile aynı) Full CI x86_64 API 35: **209 test, 0 hata, 1 atlandı** (izin testi ayrı **1/1 PASS**). Etiket koşusundaki hata aralıklı kabul edildi; tekrar ederse artık test adıyla raporlanır.
 
 ## 27 Kasım 2026 — v0.7.1 sonrası doğrulama
 
