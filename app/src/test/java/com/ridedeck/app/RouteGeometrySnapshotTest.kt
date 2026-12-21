@@ -195,6 +195,13 @@ class RouteGeometrySnapshotTest {
     }
 
     @Test
+    fun motorcycleCostedV1SnapshotFromOlderReleaseIsRejected() {
+        val v1 = JSONObject(snapshot().toJson()).put("v", 1).toString()
+        assertNull(RouteGeometrySnapshot.fromJson(v1))
+        assertEquals(snapshot(), RouteGeometrySnapshot.fromJson(snapshot().toJson()))
+    }
+
+    @Test
     fun ageIsCheckedAfterDecodeAndFutureOrGarbageFails() {
         val trip = snapshot()
         assertNull(RouteGeometrySnapshot.decode(trip.toJson(), 1_000 + RouteGeometrySnapshot.MAX_AGE_MS + 1))

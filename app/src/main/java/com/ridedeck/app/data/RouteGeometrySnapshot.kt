@@ -62,7 +62,8 @@ data class RouteGeometrySnapshot(
     }
 
     companion object {
-        const val VERSION = 1
+        // 2: routes are costed for cars (VehicleProfile.AUTO); v1 snapshots from 0.7.x were motorcycle-costed.
+        const val VERSION = 2
         const val MAX_SHAPE_POINTS = 20_000
         const val MAX_MANEUVERS = 512
         const val MAX_STOPS = ActiveTrip.MAX_STOPS

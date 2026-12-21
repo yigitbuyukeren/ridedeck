@@ -2,16 +2,29 @@
 
 Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS.md](RELEASE_READINESS.md) içindedir. Aşağıdaki tarihli kayıtlar yeniden çalıştırılmış test sonucu değildir.
 
-**Son güncelleme:** 2026-11-27
+**Son güncelleme:** 2026-12-21
 
 ## Güncel özet
 
-- **Sürüm ve yayın:** `versionName 0.7.1`, `versionCode 9` (`app/build.gradle.kts`); imzalı `v0.7.1` kararlı (prerelease değil) GitHub sürümü 2026-11-26'da yayımlandı. Release imzası `0.6.x`/`0.7.0` ile aynıdır (`0.5.0` ve öncesinden geçiş için kaldırıp kurma gerekir).
-- **Sürüm sonrası commit'ler:** `v0.7.1` (`d22cf0a`) sonrasında `7aadca8` bağımsız araç içi sürüş paneli refactor'ü `main`'e alındı; lint/test düzeltmeleri ve yeni `DrivingLogicTest` (+14 test) `3af1c18` commit'indedir. Bu değişiklikler için yeni sürüm/`versionCode`, etiket, release APK/AAB veya mağaza yayını yoktur.
-- **Son doğrulama (27 Kasım 2026 — `3af1c18`):** Debug JVM **865/865 PASS** (117 test dosyası, 0 hata, 0 atlama), `lintDebug` **0 hata**, `assembleDebug` + `assembleDebugAndroidTest` **PASS**, fastlane metadata **PASS** ve `ridedeck-verify` (API 35) emülatöründe hedefli instrumentation **26/26 PASS**. Release varyantı, 16 KB/ABI/imza paketi ve tam emülatör matrisi bu turda yeniden çalıştırılmadı; son tam release doğrulaması `v0.7.1` snapshot'ında, son tam yerel instrumentation `v0.7.0`'dadır.
+- **Sürüm ve yayın:** `versionName 0.8.0`, `versionCode 10` (`app/build.gradle.kts`); imzalı `v0.8.0` kararlı (prerelease değil) GitHub sürümü 2026-12-21'de yayımlandı. Release imzası `0.6.x`/`0.7.x` ile aynıdır (`0.5.0` ve öncesinden geçiş için kaldırıp kurma gerekir).
+- **Son doğrulama (21 Aralık 2026 — `v0.8.0`):** Debug + release JVM **866/866 PASS** (toplam 1.732, 0 hata/atlama), `lintDebug`/`lintRelease` **0 hata** (87/88 uyarı), `assembleRelease` + `bundleRelease` + `assembleDebugAndroidTest` **PASS**, `apksigner` imza, 16 KB ELF/zipalign, ARM-only ABI, probe asset ve fastlane metadata **PASS**. Emülatör instrumentation yerelde yeniden çalıştırılmadı; `v0.8.0` etiketi Full CI x86_64 API 35 koşusunu tetikler.
 - **Ürün kapsamı:** Tek genel araç profili `VehicleProfile.AUTO` kullanılır (Valhalla `auto` costing, 240 km/sa gösterge üst sınırı, 5,0 g kaza darbesi eşiği, 30 km/sa hareket eşiği, `crashNeedsTilt = false`, yalnız benzin durağı). RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi sürüş panelidir; CarPlay veya Android Auto entegrasyonu/projeksiyonu değildir. Araç seçici yoktur; eski araç/asistan/widget verisi göç kodu kaldırılmıştır. Ayarlar 6 bölüme ayrılmıştır (Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem).
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
+
+## 2026-12-21 — v0.8.0 bağımsız araç içi sürüş paneli
+
+**Kapsam:** `v0.7.1` sonrasındaki bağımsız araç paneli refactor'ü (`7aadca8`, tek `VehicleProfile.AUTO`), bağımlılık yükseltmeleri (`0c98aed`: Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.21, Compose BOM 2026.11.01) ve erişilebilirlik/durum/hareket düzeltmeleri (`071458c`) `0.8.0` / `versionCode 10` olarak yayımlandı.
+
+**Yayın öncesi düzeltmeler:**
+- `RouteGeometrySnapshot.VERSION` 1 → 2: `0.7.x` motosiklet costing'li önbellek rotası güncelleme sonrası geri yüklenmez; `ActiveTrip` korunur ve rota ağdan araç costing'iyle yeniden istenir (+1 JVM testi).
+- `LocalSosActive`: SOS ekranı açıkken onay diyalogları (yer/acil kişi silme, navigasyon/sürüş durdurma, yolculuk silme) çizilmez; durumları korunur, SOS bitince geri gelir. Diyaloglar ayrı pencerede açıldığı için geri sayımı ve iptal kontrolünü örtebiliyordu.
+- `gradle.properties`: `android.onlyEnableUnitTestForTheTestedBuildType=false`. AGP 9 varsayılanı release JVM testlerini kapatıyordu; haftalık Full CI 30 Kasım'dan beri `testReleaseUnitTest` raporu olmadığı için başarısızdı.
+- Yerel `local.properties` (`sdk.dir`) Türkçe karakterli kullanıcı yolu nedeniyle lint `PropertyEscape` hatası veriyordu; ASCII 8.3 kısa yol kullanıldı (Git'e girmez).
+
+**Testler:** Debug + release JVM **866/866 PASS** (toplam 1.732); lint **0 hata**; imza/16 KB/ABI/AAB/fastlane (`changelogs/10.txt`) **PASS**.
+
+**Yayın:** `RideDeck-0.8.0.apk` aynı v2 imza sertifikasıyla imzalandı; sertifika SHA-256 `9d9164ef8c679f2909e2a851d1327839c684cad238ca0932488a9f8d0f622427`, APK SHA-256 GitHub sürüm notundadır.
 
 ## 2026-11-26 — v0.7.1 harita/navigasyon hizalama ve kontrast düzeltmeleri
 

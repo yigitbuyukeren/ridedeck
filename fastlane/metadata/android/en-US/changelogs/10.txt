@@ -1,0 +1,6 @@
+# v0.8.0 (versionCode 10)
+- RideDeck now uses a single car profile, so you can skip vehicle selection.
+- Added confirmation before removing saved places or emergency contacts.
+- Improved screen reader labels and reduced animations when power saving is on or system animations are off.
+- Made navigation errors visible during route preview.
+- Voice guidance, physical devices, real drives, SMS, calls and crash detection thresholds remain unverified.

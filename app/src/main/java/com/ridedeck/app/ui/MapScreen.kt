@@ -976,7 +976,7 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
         }
     }
     val pending = confirm
-    if (pending != null) {
+    if (pending != null && !LocalSosActive.current) {
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = {
@@ -1423,7 +1423,7 @@ private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, mo
  */
 @Composable
 internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    if (!visible) return
+    if (!visible || LocalSosActive.current) return
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag("stop-confirm-dialog"),

@@ -356,7 +356,7 @@ fun TripsScreen(trips: TripRecorder, tracking: RideTracking, onClose: () -> Unit
         }
     }
 
-    if (confirmDeleteAll) {
+    if (confirmDeleteAll && !LocalSosActive.current) {
         AlertDialog(
             onDismissRequest = { confirmDeleteAll = false },
             title = { Text(stringResource(R.string.data_trips_delete_all_confirm_title)) },
@@ -405,7 +405,7 @@ fun TripsScreen(trips: TripRecorder, tracking: RideTracking, onClose: () -> Unit
         )
     }
 
-    if (confirmStopRide) {
+    if (confirmStopRide && !LocalSosActive.current) {
         RideStopConfirmDialog(
             onConfirm = {
                 // Re-check live state as well as the dialog's own guard: two taps stop once.
@@ -653,7 +653,7 @@ internal fun TripDetail(
         }
     }
 
-    if (confirmingDelete) {
+    if (confirmingDelete && !LocalSosActive.current) {
         AlertDialog(
             onDismissRequest = { confirmingDelete = false },
             title = { Text(stringResource(R.string.trip_delete_confirm_title)) },

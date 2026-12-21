@@ -46,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +99,12 @@ import com.ridedeck.app.util.Prefs
 import com.ridedeck.app.util.hasPermission
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * True while an SOS screen is up. Confirmation dialogs open in their own window above the deck, so they
+ * stay hidden (state kept) until SOS ends: nothing may cover the countdown or its cancel control.
+ */
+val LocalSosActive = compositionLocalOf { false }
 
 private const val HOLD_MS = 1500L
 
@@ -505,7 +512,7 @@ fun SosSettingsCard(
     }
 
     val pendingContact = contactToRemove
-    if (pendingContact != null) {
+    if (pendingContact != null && !LocalSosActive.current) {
         AlertDialog(
             onDismissRequest = { contactToRemove = null },
             title = { Text(stringResource(R.string.sos_remove_confirm_title)) },

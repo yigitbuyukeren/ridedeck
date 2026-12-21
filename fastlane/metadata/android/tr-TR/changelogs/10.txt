@@ -1,0 +1,6 @@
+# v0.8.0 (versionCode 10)
+- RideDeck artık tek bir otomobil profili kullanıyor. Araç seçmeniz gerekmiyor.
+- Kayıtlı bir yeri veya acil durum kişisini silmeden önce onayınız isteniyor.
+- Ekran okuyucu etiketleri iyileştirildi. Güç tasarrufu açıkken veya sistem animasyonları kapalıyken hareketler azaltıldı.
+- Rota önizlemesinde navigasyon hataları artık görünüyor.
+- Sesli yönlendirme, fiziksel cihazlar, gerçek sürüş, SMS, arama ve kaza algılama eşikleri henüz doğrulanmadı.

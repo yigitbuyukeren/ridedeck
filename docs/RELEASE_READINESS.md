@@ -2,7 +2,14 @@
 
 > **Ürün kapsamı (2026-11-27):** RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi sürüş panelidir; CarPlay veya Android Auto ile entegre değildir. Tek genel araç profili `VehicleProfile.AUTO` kullanılır (Valhalla `auto`, 240 km/sa gösterge, 5,0 g kaza eşiği, 30 km/sa hareket eşiği, eğim koşulu yok, yalnız benzin durağı).
 
-> **Güncel durum (2026-11-27):** Ürün sürümü `0.7.1` / `versionCode 9`; imzalı `v0.7.1` kararlı APK'sı `prerelease=false` olarak yayımlandı. 1.0 sürümü, etiketi veya mağaza yayını yoktur. Tarihli test ayrıntıları [STATUS.md](STATUS.md) içindedir.
+> **Güncel durum (2026-12-21):** Ürün sürümü `0.8.0` / `versionCode 10`; imzalı `v0.8.0` kararlı APK'sı `prerelease=false` olarak yayımlandı. 1.0 sürümü, etiketi veya mağaza yayını yoktur. Tarihli test ayrıntıları [STATUS.md](STATUS.md) içindedir.
+
+## 21 Aralık 2026 — v0.8.0 yayın doğrulaması
+
+- **Debug + release JVM birim testleri:** Her varyantta **866/866 PASS** (toplam 1.732), 0 hata, 0 atlama. Release JVM testleri AGP 9 varsayılanı nedeniyle kapanmıştı; `android.onlyEnableUnitTestForTheTestedBuildType=false` ile geri açıldı.
+- **Lint:** **0 hata**; debug **87**, release **88** uyarı, 3'er öneri; uyarılar bastırılmadı.
+- **Release APK ve AAB:** ARM-only, v2 imzalı, sertifika SHA-256 `9d9164ef8c679f2909e2a851d1327839c684cad238ca0932488a9f8d0f622427` (`0.7.1` ile aynı); `zipalign -c -P 16 4`, 16 KB ELF LOAD, probe asset yokluğu ve fastlane metadata (`changelogs/10.txt`) **PASS**.
+- **Instrumentation:** Yerelde yeniden çalıştırılmadı; `v0.8.0` etiketi uzak Full CI x86_64 API 35 emülatör koşusunu tetikler.
 
 ## 27 Kasım 2026 — v0.7.1 sonrası doğrulama
 

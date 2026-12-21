@@ -288,7 +288,10 @@ fun DashboardScreen(vm: DashboardViewModel) {
     BackHandler(enabled = sosUi.phase != SosPhase.IDLE) { if (sosUi.phase != SosPhase.COUNTDOWN) vm.sos.dismiss() }
 
     Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize().background(LocalDeckPalette.current.wallpaper)) {
-        CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+        CompositionLocalProvider(
+            LocalReduceMotion provides reduceMotion,
+            LocalSosActive provides (sosUi.phase != SosPhase.IDLE),
+        ) {
         Box(modifier = Modifier.fillMaxSize()) {
         val risePx = with(LocalDensity.current) { 32.dp.roundToPx() }
         val overlayEnter = DeckMotion.overlayEnter(reduceMotion, risePx)
