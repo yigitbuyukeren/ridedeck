@@ -39,7 +39,17 @@ def summarize(directory):
             skipped += int(suite.get("skipped", "0"))
             seconds += float(suite.get("time", "0"))
             if suite_failures or suite_errors:
-                bad.append(suite.get("name") or path)
+                cases = []
+                for case in suite.iter("testcase"):
+                    problem = case.find("failure")
+                    if problem is None:
+                        problem = case.find("error")
+                    if problem is None:
+                        continue
+                    text = (problem.get("message") or problem.text or "").strip()
+                    first = text.splitlines()[0][:300] if text else ""
+                    cases.append(f"{case.get('classname')}#{case.get('name')}: {first}")
+                bad.extend(cases or [suite.get("name") or path])
 
     if tests == 0:
         print(f"FAIL: {directory}: reports contain 0 tests")
