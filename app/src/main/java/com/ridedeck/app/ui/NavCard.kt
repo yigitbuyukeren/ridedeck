@@ -54,6 +54,7 @@ import com.ridedeck.app.data.LocationState
 import com.ridedeck.app.data.NavUi
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.PlaceKind
+import com.ridedeck.app.data.RoadEvent
 import com.ridedeck.app.data.SavedPlace
 import com.ridedeck.app.data.WeatherMath
 import com.ridedeck.app.data.WeatherSnapshot
@@ -73,6 +74,7 @@ fun NavCard(
     modifier: Modifier = Modifier,
     driving: Boolean = false,
     onEndRoute: (() -> Unit)? = null,
+    roadEvent: RoadEvent? = null,
 ) {
     val shape = RoundedCornerShape(28.dp)
     // The card's static map tile follows the dashboard palette; the live mini map gets isDay below.
@@ -105,14 +107,6 @@ fun NavCard(
                     .clearAndSetSemantics { }
                     .pressClickable(pressedScale = NAV_CARD_PRESS_SCALE, interactionSource = press, onClick = onOpenMap)
             )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Color(0x80000000)))
-                )
-            )
-            // The live tiles are OpenFreeMap/OSM data: keep the attribution in the corner, above the
-            // pointer layer so its own tap opens the credit links instead of the map.
-            MapCredit(Modifier.align(Alignment.BottomEnd).padding(6.dp).testTag("nav-map-credit"))
         } else {
             MapBackdrop(palette.isDay)
             val shade = if (palette.isDay) Color.White else Color.Black
@@ -121,10 +115,22 @@ fun NavCard(
                 0.7f to Color.Transparent, 1f to shade.copy(alpha = 0.15f),
             )))
         }
-        BoxWithConstraints(Modifier.fillMaxSize().padding(14.dp)) {
-            val cardHeight = maxHeight
-            val cardWidth = maxWidth
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cardHeight = maxHeight - 28.dp
+            val cardWidth = maxWidth - 28.dp
             val spacious = cardHeight >= 196.dp && cardWidth >= 310.dp
+            if (guiding) {
+                // Only the small card writes straight on the map; the large one has solid panels and needs no shade.
+                if (!spacious || onEndRoute == null) Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Color(0x80000000)))
+                    )
+                )
+                // The live tiles are OpenFreeMap/OSM data: keep the attribution in the corner, above the
+                // pointer layer so its own tap opens the credit links instead of the map.
+                MapCredit(Modifier.align(Alignment.BottomEnd).padding(6.dp).testTag("nav-map-credit"))
+            }
+            Box(Modifier.fillMaxSize().padding(14.dp)) {
             if (weather != null && cardWidth >= 300.dp && !guiding) WeatherChip(weather, Modifier.align(Alignment.TopEnd))
             if (activeManeuver != null) {
                 val now by rememberNowMs()
@@ -139,31 +145,29 @@ fun NavCard(
                         Column(Modifier.weight(1f).fillMaxWidth()) {
                             Column(Modifier.heightIn(max = cardHeight * 0.46f).verticalScroll(rememberScrollState())
                                 .testTag("nav-maneuver-scroll")) {
-                                Row(Modifier.widthIn(max = 375.dp).clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0xE6141416)).padding(horizontal = 14.dp, vertical = 8.dp),
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                                    .background(DeckColors.RouteBlue).padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Icon(maneuverIcon(activeManeuver.type), null, tint = Color.White,
-                                        modifier = Modifier.size(46.dp))
-                                    Column {
-                                        Text(formatDistance(nav.distToNextM), fontSize = cappedSp(29f, 1.35f),
-                                            fontWeight = FontWeight.Bold, color = Color.White)
-                                        Text(activeManeuver.instruction.trimEnd('.'), fontSize = 16.sp,
-                                            lineHeight = 20.sp, color = Color.White)
+                                    TurnArrow(activeManeuver, 56.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        TurnHeadline(activeManeuver, nav.distToNextM, cappedSp(31f, 1.35f), textSize = 17.sp, arrivingAt = nav.arrivingAt())
+                                        LaneRow(activeManeuver.lanes, nav.distToNextM, Modifier.padding(top = 4.dp))
                                     }
                                 }
                             }
+                            if (roadEvent != null && cardHeight >= 300.dp) RoadAheadChip(roadEvent, Modifier.padding(top = 8.dp))
                         }
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
-                            .background(Color(0xE6141416)).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(36.dp))
+                            .background(MapPanelColor).padding(start = 22.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             GuidanceStat(R.string.panel_arrival, arrival, Modifier.weight(1f),
-                                if (nav.etaDrift) DeckColors.Orange else DeckColors.Green)
+                                if (nav.etaDrift) DeckColors.Orange else Color.White)
                             GuidanceStat(R.string.panel_left, formatDistance(nav.remainingM), Modifier.weight(1f))
-                            if (cardWidth >= 418.dp) GuidanceStat(R.string.panel_duration,
+                            if (cardWidth >= 470.dp) GuidanceStat(R.string.panel_duration,
                                 formatDuration(context, nav.remainingS), Modifier.weight(1f))
-                            PillButton(stringResource(R.string.panel_stop), DeckColors.Red, { confirm = true },
+                            PillButton(stringResource(R.string.panel_stop), DeckColors.EndRed, { confirm = true },
                                 minHeight = 64.dp, horizontalPadding = 14.dp, fontSize = cappedSp(16f))
                         }
                     }
@@ -240,6 +244,7 @@ fun NavCard(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -247,9 +252,9 @@ fun NavCard(
 @Composable
 private fun GuidanceStat(label: Int, value: String, modifier: Modifier, valueColor: Color = Color.White) {
     Column(modifier) {
-        Text(stringResource(label), fontSize = cappedSp(13f), color = Color(0xCCFFFFFF),
+        Text(stringResource(label), fontSize = cappedSp(14f), color = MapPanelText,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontSize = cappedSp(18f), fontWeight = FontWeight.Bold, color = valueColor,
+        Text(value, fontSize = cappedSp(20f), fontWeight = FontWeight.Bold, color = valueColor,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -44,6 +44,31 @@ object Geo {
         return out
     }
 
+    /** The inverse of [decodePolyline]. */
+    fun encodePolyline(points: List<GeoPoint>, precision: Int = 6): String {
+        val factor = Math.pow(10.0, precision.toDouble())
+        val out = StringBuilder()
+        fun append(delta: Long) {
+            var v = if (delta < 0) (delta shl 1).inv() else delta shl 1
+            while (v >= 0x20) {
+                out.append(((v and 0x1f or 0x20) + 63).toInt().toChar())
+                v = v shr 5
+            }
+            out.append((v + 63).toInt().toChar())
+        }
+        var lat = 0L
+        var lon = 0L
+        points.forEach { p ->
+            val nextLat = Math.round(p.lat * factor)
+            val nextLon = Math.round(p.lon * factor)
+            append(nextLat - lat)
+            append(nextLon - lon)
+            lat = nextLat
+            lon = nextLon
+        }
+        return out.toString()
+    }
+
     /** Equirectangular distance in metres — accurate enough over the short spans used for route matching. */
     fun distance(a: GeoPoint, b: GeoPoint): Double {
         val dLat = Math.toRadians(b.lat - a.lat)

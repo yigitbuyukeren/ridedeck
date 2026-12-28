@@ -52,7 +52,7 @@ object RouteGeometrySlice {
         val distance = route.distanceM - route.cumulative[anchor]
         if (!duration.isFinite() || duration < 0 || !distance.isFinite() || distance <= 0) return null
 
-        val sliced = Route(newShape, newManeuvers, distance, duration, remainingIndices)
+        val sliced = Route(newShape, newManeuvers, distance, duration, remainingIndices, route.hasToll)
         if (!sliced.isUsable()) return null
         return sliced
     }

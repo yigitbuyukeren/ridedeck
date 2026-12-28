@@ -159,7 +159,7 @@ RideDeck/<sürüm> (+https://github.com/yigitbuyukeren/ridedeck)
 | Servis | Kullanım | Not |
 |---|---|---|
 | Nominatim | Yer arama ve ters geocode | Yalnız açık aramada; yazarken arama yok; merkezi sınır en çok 1 istek/sn |
-| Valhalla | `auto` rota ve `trace_attributes` hız limiti | Anahtarsız genel sunucu; `X-Client-Id` başlığı |
+| Valhalla | `auto` rota (tabela ve şerit bilgisiyle), rota çizgisinin hız limiti/tünel/ücretli yol bilgisi ve rota dışında `trace_attributes` hız limiti | Anahtarsız genel sunucu; `X-Client-Id` başlığı |
 | Open-Meteo | Sıcaklık, yağmur ve buzlanma tahmini | Yaklaşık konum; anahtarsız |
 | Overpass | Benzinlik sorgusu | En çok iki farklı operatöre paralel; yanıt yoksa Nominatim koridoruna düşer |
 | OpenFreeMap | Harita stilleri, karoları ve çevrimdışı indirme | MapLibre'nin kendi HTTP motoru; `Http`/`ProviderHttp` dışında |
@@ -241,6 +241,7 @@ Burada `test` debug ve release JVM testlerini çalıştırır. Ayrı CI işi x86
 | Yeni ağ çağrısı | `data/Http.kt`/`ProviderHttp` | `data/` altında repository + `ServiceHttp` test seam'i; sağlayıcı sınırı/politikası ve gizlilik/atıf metni |
 | String / çeviri | `app/src/main/res/values/strings*.xml`, `app/src/main/res/values-tr/strings*.xml` | Konuşma metniyse `data/GuidanceLanguage.kt` ve TTS akışı |
 | İzin / servis | `AndroidManifest.xml` | `MainActivity.kt`, `ui/DashboardScreen.kt` izin akışları, `service/`, gerekirse `RideTrackingService` |
+| Yolun ilerisi, viraj, tabela ve şerit | `data/RoadAhead.kt`, `data/RoadProfile.kt`, `data/JunctionInfo.kt` | `ui/RoadGuidance.kt`, `data/SpeedLimit.kt`; `RoadAheadTest`, `RoadGuidanceTest` |
 | Harita / çevrimdışı bölge | `ui/MapScreen.kt`, `data/OfflineMaps.kt`, `data/OfflinePlan.kt` | `OfflineRegions.kt`, `ui/OfflineMapsCard.kt`; sağlayıcı politikası olmadan indirmeyi açmayın |
 
 ## 10. İlgili belgeler

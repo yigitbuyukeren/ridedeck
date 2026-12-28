@@ -51,6 +51,9 @@ internal fun SmoothFollow(
     tilt: Double,
     padTopFraction: Double,
     maxFps: Int,
+    /** Pixels covered by panels on either side; the vehicle is centred in what is left. */
+    padLeftPx: Double = 0.0,
+    padRightPx: Double = 0.0,
     route: Route? = null,
     progressIndex: Int = 0,
     progressFraction: Double = 0.0,
@@ -59,6 +62,8 @@ internal fun SmoothFollow(
     val latestMe by rememberUpdatedState(me)
     val latestZoom by rememberUpdatedState(zoom)
     val latestTilt by rememberUpdatedState(tilt)
+    val latestPadLeft by rememberUpdatedState(padLeftPx)
+    val latestPadRight by rememberUpdatedState(padRightPx)
     val latestRoute by rememberUpdatedState(route)
     val latestProgressIndex by rememberUpdatedState(progressIndex)
     val latestProgressFraction by rememberUpdatedState(progressFraction)
@@ -143,7 +148,7 @@ internal fun SmoothFollow(
                     .zoom(latestZoom)
                     .tilt(latestTilt)
                     .bearing(alignedBearing)
-                    .padding(0.0, mapView.height * padTopFraction, 0.0, 0.0)
+                    .padding(latestPadLeft, mapView.height * padTopFraction, latestPadRight, 0.0)
                     .build()
                 if (!wasFollowing) {
                     // Entering follow mode: one eased move from wherever the camera is, then per-frame tracking.

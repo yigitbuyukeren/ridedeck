@@ -118,11 +118,16 @@ data class RouteGeometrySnapshot(
                             .put("exit", m.roundaboutExit)
                             .put("post", m.postVerbal)
                             .put("stop", m.isStop)
+                            .apply {
+                                m.sign?.let { put("plates", JSONArray(it.plates)).put("toward", JSONArray(it.toward)) }
+                                if (m.lanes.isNotEmpty()) put("lanes", JSONArray(m.lanes.flatMap { listOf(it.directions, it.valid, it.active) }))
+                            }
                     )
                 }
             })
             .put("distance", route.distanceM)
             .put("duration", route.durationS)
+            .apply { if (route.hasToll) put("toll", true) }
             .put("stopIndices", JSONArray().also { arr -> route.stopIndices.forEach { arr.put(it) } })
 
         private fun requireBoundedManeuver(m: Maneuver) {
@@ -132,6 +137,10 @@ data class RouteGeometrySnapshot(
             require(m.postVerbal.length <= MAX_TEXT_CHARS) { "post text" }
             require(m.streetNames.size <= MAX_STREET_NAMES) { "street names" }
             require(m.streetNames.all { it.length <= MAX_TEXT_CHARS }) { "street text" }
+            val sign = m.sign
+            require(sign == null || sign.plates.size <= JunctionParser.MAX_PLATES && sign.toward.size <= JunctionParser.MAX_TOWARD) { "sign size" }
+            require(sign == null || (sign.plates + sign.toward).all { it.length <= MAX_TEXT_CHARS }) { "sign text" }
+            require(m.lanes.size <= JunctionParser.MAX_LANES) { "lanes" }
         }
 
         private fun place(raw: Any?): Place? {
@@ -180,7 +189,7 @@ data class RouteGeometrySnapshot(
             val distance = positiveNumber(o.opt("distance")) ?: return null
             val duration = nonNegativeNumber(o.opt("duration")) ?: return null
             val stopIndices = stopIndices(o.opt("stopIndices"), shape.size) ?: return null
-            val route = Route(shape, maneuvers, distance, duration, stopIndices)
+            val route = Route(shape, maneuvers, distance, duration, stopIndices, hasToll = o.optBoolean("toll"))
             if (!route.isUsable()) return null
 
             val expectedHash = text(o.opt("hash")) ?: return null
@@ -200,7 +209,22 @@ data class RouteGeometrySnapshot(
             val roundaboutExit = int(o.opt("exit")) ?: return null
             val postVerbal = text(o.opt("post")) ?: return null
             val isStop = o.opt("stop") as? Boolean ?: return null
-            return Maneuver(type, instruction, alert, verbal, lengthM, beginIndex, timeS, streetNames, roundaboutExit, postVerbal, isStop)
+            return Maneuver(type, instruction, alert, verbal, lengthM, beginIndex, timeS, streetNames, roundaboutExit, postVerbal, isStop,
+                sign = if (o.has("plates") || o.has("toward")) sign(o) ?: return null else null,
+                lanes = if (o.has("lanes")) lanes(o.opt("lanes")) ?: return null else emptyList())
+        }
+
+        private fun sign(o: JSONObject): JunctionSign? {
+            val plates = streetNames(o.opt("plates"))?.takeIf { it.size <= JunctionParser.MAX_PLATES } ?: return null
+            val toward = streetNames(o.opt("toward"))?.takeIf { it.size <= JunctionParser.MAX_TOWARD } ?: return null
+            return JunctionSign(plates, toward)
+        }
+
+        private fun lanes(raw: Any?): List<Lane>? {
+            val arr = raw as? JSONArray ?: return null
+            if (arr.length() % 3 != 0 || arr.length() / 3 > JunctionParser.MAX_LANES) return null
+            val values = (0 until arr.length()).map { int(arr.opt(it)) ?: return null }
+            return values.chunked(3) { (directions, valid, active) -> Lane(directions, valid, active) }
         }
 
         private fun streetNames(raw: Any?): List<String>? {
@@ -302,7 +326,11 @@ data class RouteGeometrySnapshot(
                     append(',').append(m.isStop).append(',').append(m.instruction).append(',')
                     append(m.alert).append(',').append(m.verbal).append(',').append(m.postVerbal)
                     m.streetNames.forEach { append(',').append(it) }
+                    // Appended only when present, so records saved before these fields existed still verify.
+                    m.sign?.let { append("|sign").append(it.plates).append(it.toward) }
+                    m.lanes.forEach { append("|lane").append(it.directions).append(',').append(it.valid).append(',').append(it.active) }
                 }
+                if (route.hasToll) append("|toll")
             }
             val bytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
             return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }

@@ -79,6 +79,10 @@ data class Maneuver(
     val postVerbal: String = "",
     /** The end of a leg before the last: reaching an intermediate stop, not the destination. */
     val isStop: Boolean = false,
+    /** The road sign at this junction, when it is mapped. */
+    val sign: JunctionSign? = null,
+    /** Lanes before the junction from left to right; empty when they are not mapped. */
+    val lanes: List<Lane> = emptyList(),
 )
 
 data class Route(
@@ -88,6 +92,8 @@ data class Route(
     val durationS: Double,
     /** Shape indices of the intermediate stops, in order (empty for a plain A-to-B route). */
     val stopIndices: List<Int> = emptyList(),
+    /** At least one road on the way charges a toll. */
+    val hasToll: Boolean = false,
 ) {
     /** Practically the same road: same length within 1% and the same middle point. */
     fun sameAs(other: Route): Boolean =
@@ -244,6 +250,7 @@ class RouteRepository(
                 }
             })
             .put("costing", VehicleProfile.AUTO.config.costing)
+            .put("turn_lanes", true)
             .put("directions_options", JSONObject().put("language", language()).put("units", if (useMiles) "miles" else "kilometers"))
         if (alternates > 0) body.put("alternates", alternates)
         options.costingOptions()?.let { body.put("costing_options", it) }
@@ -315,7 +322,7 @@ internal object TripParser {
                 val endOfLeg = i == arr.length() - 1
                 maneuvers += Maneuver(
                     type = m.getInt("type"),
-                    instruction = InstructionText.clean(m.optString("instruction")),
+                    instruction = InstructionText.sentence(m.optString("instruction")),
                     alert = InstructionText.clean(m.optString("verbal_transition_alert_instruction")),
                     verbal = InstructionText.clean(m.optString("verbal_pre_transition_instruction", m.optString("instruction"))),
                     lengthM = m.getDouble("length") * metresPerUnit,
@@ -325,11 +332,14 @@ internal object TripParser {
                     roundaboutExit = m.optInt("roundabout_exit_count", 0),
                     postVerbal = InstructionText.clean(m.optString("verbal_post_transition_instruction")),
                     isStop = endOfLeg && !last,
+                    sign = JunctionParser.sign(m.optJSONObject("sign")),
+                    lanes = JunctionParser.lanes(m.optJSONArray("lanes")),
                 )
                 if (endOfLeg && !last) stops += m.getInt("begin_shape_index") + offset
             }
         }
         val summary = trip.getJSONObject("summary")
-        return Route(shape, maneuvers, summary.getDouble("length") * metresPerUnit, summary.getDouble("time"), stops)
+        return Route(shape, maneuvers, summary.getDouble("length") * metresPerUnit, summary.getDouble("time"), stops,
+            hasToll = summary.optBoolean("has_toll"))
     }
 }

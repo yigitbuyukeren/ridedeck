@@ -86,6 +86,8 @@ class SpeedLimitController(
     private val repo: SpeedLimitLookup = SpeedLimitRepository(),
     /** Monotonic milliseconds that also advance in deep sleep, so freshness survives wall-clock changes. */
     private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    /** The limit already known from the guided route; null asks the server about the last few fixes instead. */
+    private val routeLimit: () -> RouteLimit? = { null },
     private val onWarn: (Int) -> Unit,
 ) {
     private val _limit = MutableStateFlow<Int?>(null)
@@ -107,6 +109,8 @@ class SpeedLimitController(
     /** Bounds how long an accepted limit stays on screen when no further GPS fix arrives. */
     private var expiryJob: Job? = null
     private var expiryToken = 0L
+    /** The limit on screen came from the guided route, not from the server. */
+    private var fromRoute = false
 
     init {
         scope.launch { active.collect { if (!it) reset() } }
@@ -119,6 +123,19 @@ class SpeedLimitController(
         if (!active.value) {
             reset()
             return
+        }
+        val known = routeLimit()
+        if (known != null) {
+            useRouteLimit(known, fix)
+            checkWarning(fix)
+            return
+        }
+        if (fromRoute) {
+            // Off the route: its limit belongs to the road just left, so it goes until the server knows this one.
+            fromRoute = false
+            expiryJob?.cancel()
+            expiryToken++
+            _limit.value = null
         }
         val here = GeoPoint(fix.lat, fix.lon)
         if (trail.lastOrNull()?.let { Geo.distance(it, here) >= TRAIL_SPACING_M } != false) {
@@ -134,6 +151,22 @@ class SpeedLimitController(
         }
         if (_limit.value != null && fix.fixAtMs - lastKnownAt > STALE_MS) _limit.value = null
         checkWarning(fix)
+    }
+
+    /** The route knows its limits in advance, so a change shows at once and an older server reply must not undo it. */
+    private fun useRouteLimit(known: RouteLimit, fix: LocationState) {
+        queryJob?.cancel()
+        queryJob = null
+        inFlight = false
+        trail.clear()
+        expiryJob?.cancel()
+        expiryToken++
+        fromRoute = true
+        _limit.value = known.kmh
+        if (known.kmh != null) {
+            lastKnownAt = fix.fixAtMs
+            scheduleExpiry(generation, expiryToken, elapsedMs())
+        }
     }
 
     private fun query(now: Long, here: GeoPoint, points: List<GeoPoint>) {
@@ -221,6 +254,7 @@ class SpeedLimitController(
         nextAttemptAt = 0L
         inFlight = false
         trail.clear()
+        fromRoute = false
         _limit.value = null
         lastQueryPoint = null
         lastQueryAt = 0L

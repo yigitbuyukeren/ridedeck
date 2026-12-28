@@ -1,6 +1,9 @@
 package com.ridedeck.app
 
 import com.ridedeck.app.data.ActiveTrip
+import com.ridedeck.app.data.JunctionSign
+import com.ridedeck.app.data.Lane
+import org.junit.Assert.assertFalse
 import com.ridedeck.app.data.GeoPoint
 import com.ridedeck.app.data.Maneuver
 import com.ridedeck.app.data.Place
@@ -186,6 +189,21 @@ class RouteGeometrySnapshotTest {
         val json = org.json.JSONObject(snapshot(stops = listOf(stop), route = stopRoute).toJson())
             .put("final", org.json.JSONObject().put("n", "F").put("d", "").put("lat", 0.0).put("lon", 0.0))
         assertNull(RouteGeometrySnapshot.fromJson(json.toString()))
+    }
+
+    @Test
+    fun signsLanesAndTollsSurviveAndOldRecordsStayReadable() {
+        val signed = maneuvers[0].copy(
+            sign = JunctionSign(listOf("K-30"), listOf("Bolu", "İstanbul")),
+            lanes = listOf(Lane(Lane.LEFT), Lane(Lane.THROUGH, valid = Lane.THROUGH)),
+        )
+        val trip = snapshot(route = route.copy(maneuvers = listOf(signed, maneuvers[1]), hasToll = true))
+        val json = trip.toJson()
+        assertEquals(trip, RouteGeometrySnapshot.fromJson(json))
+        assertNull("a changed sign breaks the checksum", RouteGeometrySnapshot.fromJson(json.replace("Bolu", "Ordu")))
+        // A route without them is stored exactly as before these fields existed.
+        val plain = snapshot().toJson()
+        listOf("plates", "toward", "lanes", "toll").forEach { assertFalse(it, plain.contains("\"$it\"")) }
     }
 
     @Test

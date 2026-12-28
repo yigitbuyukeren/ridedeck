@@ -2,6 +2,7 @@ package com.ridedeck.app
 
 import com.ridedeck.app.data.GeoPoint
 import com.ridedeck.app.data.LocationState
+import com.ridedeck.app.data.RouteLimit
 import com.ridedeck.app.data.SpeedLimitController
 import com.ridedeck.app.data.SpeedLimitLookup
 import kotlinx.coroutines.CancellationException
@@ -36,11 +37,12 @@ class SpeedLimitControllerTest {
 
     private class Rig(scope: TestScope) {
         var clock = 1_000_000L
+        var routeLimit: RouteLimit? = null
         val location = MutableStateFlow(LocationState())
         val active = MutableStateFlow(true)
         val lookup = ControlledLookup()
         val controller = SpeedLimitController(
-            scope.backgroundScope, location, active, lookup, { clock }, {},
+            scope.backgroundScope, location, active, lookup, { clock }, { routeLimit }, {},
         )
 
         fun fix(atMs: Long, lonOffset: Double) {
@@ -63,6 +65,49 @@ class SpeedLimitControllerTest {
         runCurrent()
         rig.fix(startMs + 2_000, baseLon + 0.0010)
         runCurrent()
+    }
+
+    @Test
+    fun theRouteLimitChangesAtOnceAsksNobodyAndDropsAnOlderReply() = runTest {
+        val rig = Rig(this)
+        runCurrent()
+        requestLimit(rig, 10_000)
+        rig.routeLimit = RouteLimit(90)
+        rig.fix(13_000, 0.0015); runCurrent()
+        assertEquals(90, rig.controller.limit.value)
+        rig.lookup.pending[0].complete(Result.success(50)); runCurrent()
+        assertEquals(90, rig.controller.limit.value)
+        rig.routeLimit = RouteLimit(null)
+        rig.fix(14_000, 0.0020); runCurrent()
+        assertNull(rig.controller.limit.value)
+        (0..5).forEach { rig.fix(30_000L + it * 10_000, 0.01 + it * 0.002); runCurrent() }
+        assertEquals("no request while the route knows", 1, rig.lookup.pending.size)
+        rig.routeLimit = null
+        requestLimit(rig, 100_000, baseLon = 0.05)
+        assertEquals("away from the route the server is asked again", 2, rig.lookup.pending.size)
+    }
+
+    @Test
+    fun leavingTheRouteHidesItsLimitAtOnce() = runTest {
+        val rig = Rig(this)
+        runCurrent()
+        rig.routeLimit = RouteLimit(120)
+        rig.fix(10_000, 0.0); runCurrent()
+        assertEquals(120, rig.controller.limit.value)
+        rig.routeLimit = null
+        rig.fix(11_000, 0.0003); runCurrent()
+        assertNull(rig.controller.limit.value)
+    }
+
+    @Test
+    fun aRouteLimitStillExpiresWhenFixesStop() = runTest {
+        val rig = Rig(this)
+        runCurrent()
+        rig.routeLimit = RouteLimit(90)
+        rig.fix(10_000, 0.0); runCurrent()
+        assertEquals(90, rig.controller.limit.value)
+        repeat(62) { advanceBoth(rig, 1_000) }
+        assertNull(rig.controller.limit.value)
     }
 
     @Test

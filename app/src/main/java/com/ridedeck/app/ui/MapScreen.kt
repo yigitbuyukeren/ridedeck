@@ -10,6 +10,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import com.ridedeck.app.util.Units
 import kotlin.math.roundToInt
+import com.ridedeck.app.data.RoadEvent
 import com.ridedeck.app.data.SpeedLimitMath
 import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.CameraPlan
@@ -88,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -98,7 +100,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -118,6 +119,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Toll
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Density
+import com.ridedeck.app.data.Maneuver
+import org.maplibre.android.camera.CameraUpdate
+import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloBlur
+import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
 import com.ridedeck.app.R
 import com.ridedeck.app.data.FuelStation
 import com.ridedeck.app.data.FuelUi
@@ -216,6 +231,36 @@ internal fun mapPanelWidth(available: Dp): Dp {
     return minOf(MAP_PANEL_MAX_WIDTH, bounded, width)
 }
 
+/** Width the round buttons on the right take from the map, gaps included. */
+private val MAP_BUTTONS_WIDTH = 92.dp
+
+/**
+ * What the panels cover on the left and right of a map this wide, so the vehicle and the route are framed in the
+ * part that is actually visible. On a narrow map the panel lies over the full width and there is nothing to centre in.
+ */
+internal fun mapSideInsets(available: Dp): Pair<Dp, Dp> =
+    if (mapUsesStackedSpeedControls(available)) 0.dp to 0.dp else mapPanelWidth(available) to MAP_BUTTONS_WIDTH
+
+internal enum class RoadEventSpot { BESIDE_SPEED, TOP_OF_MAP, UNDER_CARD }
+
+/**
+ * Where the road-ahead chip covers neither the End button nor the lanes: in the speed row when that has room, on a
+ * small phone at the top between the turn card and the round buttons, and under the card when even that is too narrow.
+ */
+internal fun roadEventSpot(available: Dp): RoadEventSpot {
+    val free = available - mapPanelWidth(available)
+    return when {
+        free >= 360.dp -> RoadEventSpot.BESIDE_SPEED
+        free >= 260.dp -> RoadEventSpot.TOP_OF_MAP
+        else -> RoadEventSpot.UNDER_CARD
+    }
+}
+
+/** The dark panels over the map; almost opaque, so street names do not shine through the text. */
+internal val MapPanelColor = Color(0xF5101114)
+/** Second-level text on them: readable at a glance, still quieter than white. */
+internal val MapPanelText = Color(0xFFC7C9D1)
+
 @Composable
 fun MapScreen(
     nav: NavigationController,
@@ -226,6 +271,7 @@ fun MapScreen(
     modifier: Modifier = Modifier,
     speedShown: Int? = null,
     speedLimit: Int?,
+    roadEvent: RoadEvent? = null,
     isDay: Boolean,
     lowPower: Boolean,
     places: List<SavedPlace>,
@@ -337,6 +383,9 @@ fun MapScreen(
 
     // My position marker and the navigation chase camera are drawn per frame (see SmoothFollow).
     var overview by remember { mutableStateOf(false) }
+    var mapWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val (padLeftPx, padRightPx) = with(density) { mapSideInsets(mapWidthPx.toDp()).let { (l, r) -> l.toPx().toDouble() to r.toPx().toDouble() } }
     val pose = CameraPlan.pose(speedKmh, if (ui.navigating) ui.distToNextM else 0)
     var camZoom by remember { mutableStateOf(pose.zoom) }
     var camTilt by remember { mutableStateOf(pose.tilt) }
@@ -354,6 +403,8 @@ fun MapScreen(
         tilt = camTilt,
         padTopFraction = 0.28,
         maxFps = if (lowPower) LOW_POWER_FPS else fullFps,
+        padLeftPx = padLeftPx,
+        padRightPx = padRightPx,
         route = ui.route.takeIf { ui.navigating },
         progressIndex = ui.progressIndex,
         progressFraction = ui.progressFraction,
@@ -367,7 +418,10 @@ fun MapScreen(
             ui.navigating -> {}
             !centeredOnce -> {
                 centeredOnce = true
-                m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 15.0))
+                m.moveCamera(CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder().target(target).zoom(15.0).tilt(0.0).bearing(0.0)
+                        .padding(padLeftPx, 0.0, padRightPx, 0.0).build()
+                ))
             }
         }
     }
@@ -410,8 +464,7 @@ fun MapScreen(
             include(LatLng(me.lat, me.lon))
             route.shape.drop(ui.progressIndex).forEach { include(LatLng(it.lat, it.lon)) }
         }.build()
-        // Clear of the panel on the left and the round buttons on the right.
-        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120, 420, 120, 140), 700)
+        m.animateCamera(routeFraming(bounds, with(density) { mapWidthPx.toDp() }, density), 700)
         kotlinx.coroutines.delay(OVERVIEW_MS)
         overview = false
     }
@@ -444,17 +497,14 @@ fun MapScreen(
         if (!ui.navigating && me.fixAtMs > 0 && centeredOnce) {
             val camera = CameraPosition.Builder()
                 .target(LatLng(me.lat, me.lon)).zoom(15.0).tilt(0.0).bearing(0.0)
-                .padding(0.0, 0.0, 0.0, 0.0).build()
+                .padding(padLeftPx, 0.0, padRightPx, 0.0).build()
             m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 700)
         }
     }
 
-    BoxWithConstraints(modifier = modifier.clip(RoundedCornerShape(28.dp)).border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(28.dp))) {
+    BoxWithConstraints(modifier = modifier.onSizeChanged { mapWidthPx = it.width }.clip(RoundedCornerShape(28.dp)).border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(28.dp))) {
         val panelWidth = mapPanelWidth(maxWidth)
-        val density = LocalDensity.current
-        // Preview framing needs the real panel width: the panel is dp-sized, while MapLibre's
-        // camera padding is in pixels. A fixed 520 px was only ~260 dp and let the start dot sit
-        // behind the translucent panel on dense landscape screens.
+        val available = maxWidth
         LaunchedEffect(styleReady, ui.route, ui.navigating, panelWidth, density) {
             if (!styleReady || ui.navigating) return@LaunchedEffect
             val m = map ?: return@LaunchedEffect
@@ -462,8 +512,7 @@ fun MapScreen(
             val bounds = LatLngBounds.Builder().apply {
                 route.shape.forEach { include(LatLng(it.lat, it.lon)) }
             }.build()
-            val leftPad = with(density) { (panelWidth + 16.dp).roundToPx() }
-            m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, leftPad, 140, 140, 140), 800)
+            m.animateCamera(routeFraming(bounds, available, density), 800)
         }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -560,7 +609,10 @@ fun MapScreen(
                         onCloseDetour()
                     },
                 )
-                ui.navigating -> ManeuverBanner(ui)
+                ui.navigating -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f, fill = false)) { ManeuverBanner(ui) }
+                    if (roadEvent != null && roadEventSpot(available) == RoadEventSpot.UNDER_CARD) RoadAheadChip(roadEvent)
+                }
                 ui.arrived -> ArrivedCard(
                     next = ui.finalDestination,
                     onContinue = { if (!locked) onContinueNavigation() },
@@ -636,6 +688,9 @@ fun MapScreen(
                 })
             }
         }
+        if (roadEvent != null && ui.navigating && roadEventSpot(available) == RoadEventSpot.TOP_OF_MAP) {
+            RoadAheadChip(roadEvent, Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 88.dp))
+        }
         // Speed readout sits at the bottom, clear of the map credit, with the limit sign beside it;
         // on a narrow map parent the two stack so they cannot cover the route panel.
         if (mapUsesStackedSpeedControls(maxWidth)) {
@@ -653,6 +708,7 @@ fun MapScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (roadEvent != null && ui.navigating && roadEventSpot(available) == RoadEventSpot.BESIDE_SPEED) RoadAheadChip(roadEvent)
                 if (speedLimit != null) SpeedLimitSign(speedLimit, size = 64.dp)
                 SpeedChip(speedShown, over = SpeedLimitMath.isOver(speedKmh, speedLimit))
             }
@@ -692,6 +748,16 @@ fun MapScreen(
             )
         }
     }
+}
+
+/**
+ * The whole route, north up and flat, inside the visible part of a map [available] wide. The paddings are the real
+ * panel and button widths: fixed pixels used to put the start behind the panel or the vehicle under a button.
+ */
+private fun routeFraming(bounds: LatLngBounds, available: Dp, density: Density): CameraUpdate = with(density) {
+    val right = if (mapUsesStackedSpeedControls(available)) 48.dp else MAP_BUTTONS_WIDTH + 12.dp
+    val edge = 44.dp.roundToPx()
+    CameraUpdateFactory.newLatLngBounds(bounds, 0.0, 0.0, (mapPanelWidth(available) + 16.dp).roundToPx(), edge, right.roundToPx(), edge)
 }
 
 /** Draws [route] in two parts: the stretch already ridden in grey, the rest ahead in blue. */
@@ -734,6 +800,13 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
         style.getLayerAs<LineLayer>("highway_major_subtle")?.setProperties(lineColor("#404E66"))
         style.getLayerAs<LineLayer>("highway_motorway_casing")?.setProperties(lineColor("#2A3548"))
         style.getLayerAs<LineLayer>("highway_motorway_inner")?.setProperties(lineColor("#657896"))
+        // The style's own labels are dark grey with a black outline: unreadable from a phone holder.
+        NIGHT_LABELS.forEach { id ->
+            style.getLayerAs<SymbolLayer>(id)?.setProperties(
+                textColor(if (id.startsWith("highway")) "#B9C4D6" else "#98A4B8"),
+                textHaloColor("#171C24"), textHaloWidth(1.6f), textHaloBlur(0f),
+            )
+        }
     }
     style.addSource(GeoJsonSource(SRC_ROUTE_ALT))
     style.addLayer(
@@ -744,34 +817,34 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
     style.addSource(GeoJsonSource(SRC_ROUTE_DONE))
     style.addLayer(
         LineLayer("route-done-casing", SRC_ROUTE_DONE).withProperties(
-            lineColor("#3A3A3C"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#2A2E37"), lineWidth(12f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addLayer(
         LineLayer("route-done-line", SRC_ROUTE_DONE).withProperties(
-            lineColor("#8E8E93"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#6E7480"), lineWidth(8f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addSource(GeoJsonSource(SRC_ROUTE))
     style.addLayer(
         LineLayer("route-casing", SRC_ROUTE).withProperties(
-            lineColor("#06306B"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#06306B"), lineWidth(13f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addLayer(
         LineLayer("route-line", SRC_ROUTE).withProperties(
-            lineColor("#0A84FF"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#0A84FF"), lineWidth(9f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addSource(GeoJsonSource(SRC_TURN))
     style.addLayer(
         LineLayer("route-turn-casing", SRC_TURN).withProperties(
-            lineColor("#0A2A5E"), lineWidth(15f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#0A2A5E"), lineWidth(16f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addLayer(
         LineLayer("route-turn-line", SRC_TURN).withProperties(
-            lineColor("#FFFFFF"), lineWidth(10f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            lineColor("#FFFFFF"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
     style.addSource(GeoJsonSource(SRC_DEST))
@@ -787,19 +860,11 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
         )
     )
     style.addSource(GeoJsonSource(SRC_ME))
-    style.addLayer(
-        CircleLayer("me-halo", SRC_ME).withProperties(
-            circleColor(MarkerStyle.look.value.color),
-            circleRadius(7f),
-            circleStrokeColor("#FFFFFF"),
-            circleStrokeWidth(2.5f),
-        )
-    )
     style.addImage(ME_ARROW_IMAGE, markerBitmap(MarkerStyle.look.value))
     style.addLayer(
         SymbolLayer("me-arrow", SRC_ME).withProperties(
             iconImage(ME_ARROW_IMAGE),
-            iconSize(0.75f),
+            iconSize(1f),
             iconRotate(org.maplibre.android.style.expressions.Expression.coalesce(
                 org.maplibre.android.style.expressions.Expression.toNumber(get("bearing")),
                 org.maplibre.android.style.expressions.Expression.literal(0f),
@@ -813,6 +878,10 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
 }
 
 internal const val ME_ARROW_IMAGE = "me-arrow"
+
+private val NIGHT_LABELS = listOf(
+    "highway_name_other", "highway_name_motorway", "place_other", "place_suburb", "place_village", "place_town", "place_city", "place_city_large",
+)
 
 // ---- panel pieces -------------------------------------------------------------------------
 
@@ -846,7 +915,7 @@ private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () ->
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xE6101114))
+            .background(MapPanelColor)
             .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(22.dp))
             .padding(14.dp)
     ) { content() }
@@ -882,22 +951,22 @@ internal fun SearchPanel(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // The query is typed on the app's own keyboard; this box just shows it and opens the keyboard.
             Row(
-                modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                    .hapticClickable(enabled = !locked, onClick = onFocus).padding(horizontal = 14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+                    .hapticClickable(enabled = !locked, onClick = onFocus).padding(start = 14.dp, end = if (ui.query.isNotEmpty()) 0.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, null, tint = DeckColors.Gray, modifier = Modifier.size(26.dp))
+                Icon(Icons.Rounded.Search, null, tint = MapPanelText, modifier = Modifier.size(26.dp))
                 Box(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
-                    if (ui.query.isEmpty()) Text(stringResource(R.string.where_to), fontSize = 20.sp, color = DeckColors.Gray, maxLines = 1)
+                    if (ui.query.isEmpty()) Text(stringResource(R.string.where_to), fontSize = 20.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     else Text(ui.query + if (typing) "▏" else "", fontSize = 20.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (ui.query.isNotEmpty()) {
                     Box(
-                        modifier = Modifier.padding(start = 8.dp).height(64.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (locked) DeckColors.Gray else DeckColors.Blue)
-                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 22.dp),
+                        modifier = Modifier.padding(start = 8.dp).heightIn(min = 64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (locked) DeckColors.Gray else DeckColors.RouteBlue)
+                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(stringResource(R.string.search), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                    ) { Text(stringResource(R.string.search), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
                 }
             }
             // The query stays pinned; one lazy list below it keeps large result sets cheap and scrollable.
@@ -906,9 +975,9 @@ internal fun SearchPanel(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (ui.loading) {
-                    item { Text(stringResource(R.string.route_computing), fontSize = 15.sp, color = DeckColors.Gray) }
+                    item { Text(stringResource(R.string.route_computing), fontSize = 15.sp, color = MapPanelText) }
                 } else if (ui.searching) {
-                    item { Text(stringResource(R.string.searching), fontSize = 15.sp, color = DeckColors.Gray) }
+                    item { Text(stringResource(R.string.searching), fontSize = 15.sp, color = MapPanelText) }
                 } else if (ui.error != null) {
                     item { Text(ui.error, fontSize = 15.sp, color = DeckColors.Orange) }
                 }
@@ -916,42 +985,28 @@ internal fun SearchPanel(
                     item { Text(stringResource(R.string.map_edit_parked), fontSize = 14.sp, color = DeckColors.Orange) }
                     return@LazyColumn
                 }
-                if (ui.results.isEmpty() && !ui.loading && !ui.searching && ui.error == null) {
-                    item {
-                        Text(
-                            stringResource(when {
-                                ui.query.isNotBlank() -> R.string.map_search_again
-                                places.isEmpty() -> R.string.saved_hint
-                                else -> R.string.hint_long_press
-                            }),
-                            fontSize = 14.sp, color = DeckColors.Gray,
-                        )
-                    }
-                }
                 val suggestion = ui.suggestion
                 if (suggestion != null && ui.results.isEmpty() && !ui.searching) {
                     item {
                         Box(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
-                                .pressClickable(enabled = !locked, onClick = { onSuggestion(suggestion) }).padding(horizontal = 16.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+                                .pressClickable(enabled = !locked, onClick = { onSuggestion(suggestion) }).padding(horizontal = 16.dp, vertical = 8.dp),
                             contentAlignment = Alignment.CenterStart,
-                        ) { Text(stringResource(R.string.did_you_mean_fmt, suggestion), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Blue) }
+                        ) { Text(stringResource(R.string.did_you_mean_fmt, suggestion), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
                     }
-                }
-                if (ui.results.isEmpty() && !ui.loading && !ui.searching && ui.error != null) {
-                    item { Text(stringResource(R.string.hint_long_press), fontSize = 14.sp, color = DeckColors.Gray) }
                 }
                 val resultsFor = ui.resultsFor
                 if (resultsFor != null && ui.results.isNotEmpty()) {
                     item {
-                        Text(stringResource(R.string.search_results_for_fmt, resultsFor), fontSize = 14.sp, color = DeckColors.Gray)
+                        Text(stringResource(R.string.search_results_for_fmt, resultsFor), fontSize = 14.sp, color = MapPanelText)
                     }
                 }
                 if (ui.results.isEmpty() && !ui.loading) {
-                    item { SavedTiles(places, onGo = onSelect, onRemove = onRemovePlace) }
+                    if (places.isNotEmpty()) item { SavedTiles(places, onGo = onSelect, onRemove = onRemovePlace) }
                     if (undo != null || recents.isNotEmpty()) item {
                         RecentTiles(
                             recents, onGo = onSelect, canUndo = undo != null,
+                            here = here,
                             onClear = {
                                 undo = recents.toList()
                                 onClearRecents()
@@ -964,26 +1019,52 @@ internal fun SearchPanel(
                             },
                         )
                     }
+                    if (!ui.searching) {
+                        item {
+                            Text(
+                                stringResource(when {
+                                    ui.error != null -> R.string.hint_long_press
+                                    ui.query.isNotBlank() -> R.string.map_search_again
+                                    places.isEmpty() -> R.string.saved_hint
+                                    else -> R.string.hint_long_press
+                                }),
+                                fontSize = 14.sp, color = MapPanelText,
+                            )
+                        }
+                    }
                 }
                 items(ui.results) { place ->
                     val saved = places.any { Geo.distance(it.place.point, place.point) < SAVED_SPOT_M }
                     val saveAction = stringResource(if (saved) R.string.save_place_remove_desc else R.string.save_place_add_desc)
                     val saveState = stringResource(if (saved) R.string.map_state_on else R.string.map_state_off)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                .hapticClickable(haptic = RideHaptic.Select) { onSelect(place) }.padding(horizontal = 8.dp, vertical = 10.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f).heightIn(min = 64.dp)
+                                .hapticClickable(haptic = RideHaptic.Select) { onSelect(place) }
+                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(place.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (place.detail.isNotBlank()) {
-                                Text(place.detail, fontSize = 14.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.weight(1f)) {
+                                Text(place.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (place.detail.isNotBlank()) {
+                                    Text(place.detail, fontSize = 14.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (here != null) {
+                                Text(
+                                    formatDistance(Geo.distance(here, place.point).toInt()),
+                                    fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MapPanelText,
+                                    maxLines = 1, textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(min = 56.dp),
+                                )
                             }
                         }
-                        if (here != null) {
-                            Text(formatDistance(Geo.distance(here, place.point).toInt()), fontSize = 14.sp, color = DeckColors.Gray, modifier = Modifier.padding(start = 6.dp))
-                        }
                         Box(
-                            Modifier.size(68.dp).hapticClickable(haptic = RideHaptic.Select) { onSave(place) }
+                            Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Select) { onSave(place) }
                                 .semantics {
                                     contentDescription = saveAction
                                     stateDescription = saveState
@@ -992,7 +1073,7 @@ internal fun SearchPanel(
                         ) {
                             Icon(
                                 if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder, null,
-                                tint = if (saved) DeckColors.Orange else DeckColors.Gray, modifier = Modifier.size(28.dp),
+                                tint = if (saved) DeckColors.Orange else MapPanelText, modifier = Modifier.size(26.dp),
                             )
                         }
                     }
@@ -1011,35 +1092,50 @@ private fun RecentTiles(
     canUndo: Boolean,
     onClear: () -> Unit,
     onUndo: () -> Unit,
+    here: GeoPoint? = null,
 ) {
     if (canUndo) {
         Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh).padding(start = 10.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = DeckColors.Gray, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = MapPanelText, modifier = Modifier.weight(1f))
             PillButton(
-                stringResource(R.string.recents_undo), DeckColors.Blue, onUndo, Modifier.widthIn(min = 64.dp),
-                minHeight = 64.dp, horizontalPadding = 10.dp, fontSize = 15.sp, haptic = RideHaptic.Confirm,
+                stringResource(R.string.recents_undo), DeckColors.RouteBlue, onUndo, Modifier.widthIn(min = 64.dp),
+                textColor = Color.White, minHeight = 64.dp, horizontalPadding = 16.dp, fontSize = 15.sp, haptic = RideHaptic.Confirm,
             )
         }
         return
     }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(recents) { place ->
-            Box(
-                modifier = Modifier.height(64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
-                    .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        recents.forEach { place ->
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+                    .pressClickable(onClick = { onGo(place) }).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    place.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (here != null) {
+                    Text(
+                        formatDistance(Geo.distance(here, place.point).toInt()),
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MapPanelText,
+                        maxLines = 1, textAlign = TextAlign.End,
+                    )
+                }
+            }
         }
-        item {
-            Box(
-                modifier = Modifier.height(64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
-                    .pressClickable(haptic = RideHaptic.Reject, onClick = onClear).padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
-        }
+        Box(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+                .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(16.dp))
+                .pressClickable(haptic = RideHaptic.Reject, onClick = onClear).padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MapPanelText) }
     }
 }
 
@@ -1051,7 +1147,7 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(places) { sp ->
             Row(
-                modifier = Modifier.height(68.dp).clip(RoundedCornerShape(16.dp))
+                modifier = Modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
                     .background(DeckColors.PanelHigh)
                     .hapticClickable(haptic = RideHaptic.Select) { onGo(sp.place) }
                     .padding(start = 14.dp),
@@ -1063,7 +1159,7 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
                         PlaceKind.WORK -> Icons.Rounded.Work
                         PlaceKind.FAVORITE -> Icons.Rounded.Star
                     },
-                    null, tint = Color.White, modifier = Modifier.size(26.dp),
+                    null, tint = Color.White, modifier = Modifier.size(24.dp),
                 )
                 Column(modifier = Modifier.padding(start = 10.dp).widthIn(max = 130.dp)) {
                     Text(
@@ -1073,7 +1169,7 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
                     // Home/Work show their address.
                     val sub = when (sp.kind) { PlaceKind.HOME, PlaceKind.WORK -> sp.place.name; PlaceKind.FAVORITE -> "" }
                     if (sub.isNotBlank()) {
-                        Text(sub, fontSize = 12.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sub, fontSize = 13.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 // A visible 64 dp delete target instead of the hidden long press; the removal itself
@@ -1082,7 +1178,7 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
                     modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { confirm = sp },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Close, removeLabel, tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Rounded.Close, removeLabel, tint = MapPanelText, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -1091,6 +1187,9 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
     if (pending != null && !LocalSosActive.current) {
         AlertDialog(
             onDismissRequest = { confirm = null },
+            containerColor = LocalDeckPalette.current.card,
+            titleContentColor = LocalDeckPalette.current.text,
+            textContentColor = LocalDeckPalette.current.textSecondary,
             title = {
                 Text(stringResource(R.string.delete_place_confirm_title), fontWeight = FontWeight.Bold)
             },
@@ -1100,11 +1199,12 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
             confirmButton = {
                 PillButton(
                     text = stringResource(R.string.delete_place_action),
-                    color = DeckColors.Red,
+                    color = DeckColors.EndRed,
                     onClick = {
                         onRemove(pending)
                         confirm = null
                     },
+                    textColor = Color.White,
                     horizontalPadding = 20.dp,
                     minHeight = 64.dp,
                     singleLine = true,
@@ -1113,9 +1213,9 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
             dismissButton = {
                 PillButton(
                     text = stringResource(R.string.stop_confirm_cancel),
-                    color = DeckColors.PanelHigh,
+                    color = LocalDeckPalette.current.cardHigh,
                     onClick = { confirm = null },
-                    textColor = Color.White,
+                    textColor = LocalDeckPalette.current.text,
                     horizontalPadding = 20.dp,
                     minHeight = 64.dp,
                     singleLine = true,
@@ -1134,19 +1234,32 @@ private fun savedLabel(sp: SavedPlace): String = when (sp.kind) {
 
 @Composable
 internal fun SaveChooser(place: Place, onPick: (PlaceKind) -> Unit, onCancel: () -> Unit) {
+    val choices = listOf(
+        Triple(PlaceKind.HOME, Icons.Rounded.Home, R.string.saved_home),
+        Triple(PlaceKind.WORK, Icons.Rounded.Work, R.string.saved_work),
+        Triple(PlaceKind.FAVORITE, Icons.Rounded.Star, R.string.saved_favorite),
+    )
     GlassPanel(Modifier.fillMaxWidth().testTag("map-save-chooser")) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(place.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(stringResource(R.string.saved_home), DeckColors.Blue, { onPick(PlaceKind.HOME) }, Modifier.weight(1f), horizontalPadding = 4.dp)
-                PillButton(stringResource(R.string.saved_work), DeckColors.Blue, { onPick(PlaceKind.WORK) }, Modifier.weight(1f), horizontalPadding = 4.dp)
-                PillButton(stringResource(R.string.saved_favorite), DeckColors.Orange, { onPick(PlaceKind.FAVORITE) }, Modifier.weight(1.3f), horizontalPadding = 4.dp)
+            choices.forEach { (kind, icon, labelRes) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+                        .background(DeckColors.PanelHigh).pressClickable(onClick = { onPick(kind) })
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                    Text(stringResource(labelRes), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
             }
-            PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.fillMaxWidth())
+            PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteCard(
     ui: NavUi,
@@ -1195,32 +1308,61 @@ internal fun RouteCard(
           Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(ui.destination?.name.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (ui.loading) stringResource(R.string.route_updating)
-                    else "${formatDistance(route.distanceM.toInt())} · ${formatDuration(LocalContext.current, route.durationS.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                )
+                if (ui.loading) {
+                    Text(stringResource(R.string.route_updating), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.Bottom) {
+                        Text(formatDuration(context, route.durationS.toInt()), fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            "${formatDistance(route.distanceM.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
+                            fontSize = 17.sp, lineHeight = 26.sp, color = MapPanelText,
+                        )
+                    }
+                }
+                if (route.hasToll && !ui.loading) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Toll, null, tint = MapPanelText, modifier = Modifier.size(20.dp))
+                    Text(stringResource(R.string.route_has_toll), fontSize = 15.sp, color = MapPanelText)
+                }
+            }
+            if (ui.choices.size > 1 && !ui.cachedPreview && !locked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ui.choices.forEachIndexed { i, r ->
+                        val delta = (r.durationS - ui.choices.first().durationS).toInt() / 60
+                        RouteChoiceChip(
+                            duration = formatDuration(context, r.durationS.toInt()),
+                            distance = formatDistance(r.distanceM.toInt()) +
+                                if (i > 0 && delta != 0) " (${if (delta > 0) "+" else ""}$delta)" else "",
+                            selected = r === route,
+                            onClick = { onChoose(i) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val showExternal = externalApps.isNotEmpty() && canOpenExternal
+                // Side by side only where the longer label still fits beside its icon.
+                val sideBySide = maxWidth >= 300.dp && LocalDensity.current.fontScale <= 1.3f
                 if (locked) {
                     Text(stringResource(R.string.map_edit_parked), fontSize = 15.sp, color = DeckColors.Orange)
                 } else if (!showExternal) {
-                    // No external target: keep Save compact instead of turning it into a full-width bar.
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        SavePlaceAction(saved, onSave, Modifier.widthIn(min = 88.dp, max = 140.dp))
-                    }
+                    SavePlaceAction(saved, onSave, Modifier.fillMaxWidth())
                 } else {
-                    // Full-width action rows give the label its full measured width. A weighted
-                    // side-by-side row can shrink the cell and make an otherwise complete label
-                    // report a visual overflow on narrow test/window widths.
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val external: @Composable (Modifier) -> Unit = { target ->
                         ExternalNavAction(
                             apps = externalApps,
                             destination = ui.destination,
                             menuOpen = menuOpen,
                             onOpenMenu = { menuOpen = true },
                             onDismissMenu = { menuOpen = false },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = target,
                         )
+                    }
+                    if (sideBySide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        external(Modifier.weight(1.45f))
+                        SavePlaceAction(saved, onSave, Modifier.weight(1f))
+                    } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        external(Modifier.fillMaxWidth())
                         SavePlaceAction(saved, onSave, Modifier.fillMaxWidth())
                     }
                 }
@@ -1244,7 +1386,7 @@ internal fun RouteCard(
                 // No duplicate refresh requests while one is in flight; the route stays visible on failure.
                 if (!ui.loading && !locked) {
                     PillButton(
-                        stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRefreshCached,
+                        stringResource(R.string.cached_route_refresh), DeckColors.RouteBlue, onRefreshCached,
                         Modifier.fillMaxWidth().testTag("cached-route-refresh"),
                         minHeight = 64.dp,
                     )
@@ -1275,21 +1417,6 @@ internal fun RouteCard(
                     }
                 }
             }
-            if (ui.choices.size > 1 && !ui.cachedPreview && !locked) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ui.choices.forEachIndexed { i, r ->
-                        val delta = (r.durationS - ui.choices.first().durationS).toInt() / 60
-                        RouteChoiceChip(
-                            duration = formatDuration(context, r.durationS.toInt()),
-                            distance = formatDistance(r.distanceM.toInt()) +
-                                if (i > 0 && delta != 0) " (${if (delta > 0) "+" else ""}$delta)" else "",
-                            selected = r === route,
-                            onClick = { onChoose(i) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
             if (!ui.cachedPreview && !locked) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip(stringResource(R.string.opt_no_highway), options.avoidHighways, { onOptions(options.copy(avoidHighways = !options.avoidHighways)) }, Modifier.weight(1f))
@@ -1311,7 +1438,7 @@ internal fun RouteCard(
                     when {
                         startDisabled -> CachedStartDisabled(target.testTag("cached-start-disabled"))
                         refresh -> PillButton(
-                            stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRefreshPreview,
+                            stringResource(R.string.cached_route_refresh), DeckColors.RouteBlue, onRefreshPreview,
                             target.testTag("map-refresh-preview"), horizontalPadding = 8.dp, fontSize = 16.sp,
                         )
                         else -> PillButton(stringResource(R.string.start), DeckColors.Green, onStart, target)
@@ -1351,24 +1478,18 @@ private fun RouteAction(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Column(
+    Row(
         modifier = modifier
             .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(DeckColors.PanelHigh)
             .hapticClickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { content() }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            label,
-            fontSize = 12.sp,
-            color = tint,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().testTag(labelTag),
-        )
+        content()
+        Text(label, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = tint, modifier = Modifier.weight(1f, fill = false).testTag(labelTag))
     }
 }
 
@@ -1385,7 +1506,7 @@ private fun ExternalNavAction(
     Box(modifier) {
         RouteAction(
             label = stringResource(R.string.open_external_label),
-            tint = DeckColors.Gray,
+            tint = Color.White,
             labelTag = "map-external-app-label",
             modifier = Modifier.fillMaxWidth().testTag("map-external-app-action"),
             onClick = {
@@ -1398,8 +1519,8 @@ private fun ExternalNavAction(
             Icon(
                 Icons.AutoMirrored.Rounded.OpenInNew,
                 stringResource(R.string.open_external_nav),
-                tint = DeckColors.Gray,
-                modifier = Modifier.size(32.dp),
+                tint = MapPanelText,
+                modifier = Modifier.size(22.dp),
             )
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
@@ -1421,7 +1542,7 @@ private fun ExternalNavAction(
 private fun SavePlaceAction(saved: Boolean, onSave: () -> Unit, modifier: Modifier = Modifier) {
     RouteAction(
         label = stringResource(if (saved) R.string.save_place_saved else R.string.save_place_label),
-        tint = if (saved) DeckColors.Orange else DeckColors.Gray,
+        tint = Color.White,
         labelTag = "map-save-action-label",
         modifier = modifier.testTag("map-save-action"),
         onClick = onSave,
@@ -1429,8 +1550,8 @@ private fun SavePlaceAction(saved: Boolean, onSave: () -> Unit, modifier: Modifi
         Icon(
             if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
             null,
-            tint = if (saved) DeckColors.Orange else DeckColors.Gray,
-            modifier = Modifier.size(32.dp),
+            tint = if (saved) DeckColors.Orange else MapPanelText,
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -1458,7 +1579,7 @@ internal fun CachedRouteNeedsNetworkNotice(onRetry: (() -> Unit)? = null) {
             // No fake target when the route-owner retry API is not wired.
             if (onRetry != null) {
                 PillButton(
-                    stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRetry,
+                    stringResource(R.string.cached_route_refresh), DeckColors.RouteBlue, onRetry,
                     Modifier.fillMaxWidth().testTag("cached-route-retry"),
                     minHeight = 64.dp,
                 )
@@ -1483,9 +1604,9 @@ private fun RouteChoiceChip(
 ) {
     val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
     Column(
-        modifier = modifier.heightIn(min = 68.dp).clip(RoundedCornerShape(22.dp))
-            .background(if (selected) DeckColors.Blue else DeckColors.PanelHigh)
-            .border(1.dp, if (selected) Color.White else Color(0x26FFFFFF), RoundedCornerShape(22.dp))
+        modifier = modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) DeckColors.RouteBlue else DeckColors.PanelHigh)
+            .border(1.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
             .semantics { role = Role.Switch; stateDescription = state }
             .hapticClickable(haptic = RideHaptic.Select, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1511,7 +1632,7 @@ private fun RouteChoiceChip(
             distance,
             fontSize = 12.sp,
             lineHeight = 15.sp,
-            color = if (selected) Color(0xE6FFFFFF) else DeckColors.Gray,
+            color = if (selected) Color.White else MapPanelText,
             textAlign = TextAlign.Center,
         )
     }
@@ -1522,9 +1643,9 @@ private fun RouteChoiceChip(
 private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
     Row(
-        modifier = modifier.height(68.dp).clip(RoundedCornerShape(28.dp))
-            .background(if (selected) DeckColors.Blue else DeckColors.PanelHigh)
-            .border(1.dp, if (selected) Color.White else Color(0x26FFFFFF), RoundedCornerShape(28.dp))
+        modifier = modifier.height(64.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) DeckColors.RouteBlue else DeckColors.PanelHigh)
+            .border(1.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
             .semantics { role = Role.Switch; stateDescription = state }
             .hapticClickable(haptic = RideHaptic.Select, onClick = onClick).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center,
@@ -1548,6 +1669,9 @@ internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag("stop-confirm-dialog"),
+        containerColor = LocalDeckPalette.current.card,
+        titleContentColor = LocalDeckPalette.current.text,
+        textContentColor = LocalDeckPalette.current.textSecondary,
         title = {
             Text(stringResource(R.string.stop_confirm_title), fontWeight = FontWeight.Bold)
         },
@@ -1557,7 +1681,7 @@ internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel
         confirmButton = {
             PillButton(
                 text = stringResource(R.string.stop_confirm_action),
-                color = DeckColors.Red,
+                color = DeckColors.EndRed,
                 onClick = onConfirm,
                 modifier = Modifier.testTag("stop-confirm"),
                 horizontalPadding = 20.dp,
@@ -1568,10 +1692,10 @@ internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel
         dismissButton = {
             PillButton(
                 text = stringResource(R.string.stop_confirm_cancel),
-                color = DeckColors.PanelHigh,
+                color = LocalDeckPalette.current.cardHigh,
                 onClick = onCancel,
                 modifier = Modifier.testTag("stop-cancel"),
-                textColor = Color.White,
+                textColor = LocalDeckPalette.current.text,
                 horizontalPadding = 20.dp,
                 minHeight = 64.dp,
                 singleLine = true,
@@ -1589,12 +1713,21 @@ internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Uni
                 fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White,
             )
             if (next != null) {
-                Text(next.name, fontSize = 16.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (locked) Text(stringResource(R.string.map_edit_parked), color = DeckColors.Orange)
-                else PillButton(stringResource(R.string.continue_trip), DeckColors.Green, onContinue, Modifier.fillMaxWidth())
-                PillButton(stringResource(R.string.finish), DeckColors.PanelHigh, onDone, Modifier.fillMaxWidth())
+                Text(next.name, fontSize = 17.sp, color = MapPanelText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (locked) Text(stringResource(R.string.map_edit_parked), fontSize = 15.sp, color = DeckColors.Orange)
+                else PillButton(
+                    stringResource(R.string.continue_trip), DeckColors.RouteBlue, onContinue, Modifier.fillMaxWidth(),
+                    textColor = Color.White, minHeight = 64.dp,
+                )
+                PillButton(
+                    stringResource(R.string.finish), DeckColors.PanelHigh, onDone, Modifier.fillMaxWidth(),
+                    textColor = Color.White, minHeight = 64.dp,
+                )
             } else {
-                PillButton(stringResource(R.string.ok), DeckColors.Blue, onDone, Modifier.fillMaxWidth())
+                PillButton(
+                    stringResource(R.string.ok), DeckColors.RouteBlue, onDone, Modifier.fillMaxWidth(),
+                    textColor = Color.White, minHeight = 64.dp,
+                )
             }
         }
     }
@@ -1626,10 +1759,10 @@ internal fun FuelPanel(
                     )
                     Text(
                         stringResource(if (fuel.alongRoute) R.string.fuel_ahead else R.string.fuel_nearby),
-                        fontSize = 14.sp, color = DeckColors.Gray,
+                        fontSize = 14.sp, color = MapPanelText,
                     )
                 }
-                Box(Modifier.size(68.dp).hapticClickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(64.dp).hapticClickable(onClick = onClose), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, stringResource(R.string.message_dismiss), tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
@@ -1641,16 +1774,21 @@ internal fun FuelPanel(
                 if (!scrollHeader) header()
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-fuel-list"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (scrollHeader) item { header() }
                     if (fuel.loading) {
-                        item { Text(stringResource(R.string.fuel_searching), fontSize = 15.sp, color = DeckColors.Gray) }
+                        item { Text(stringResource(R.string.fuel_searching), fontSize = 15.sp, color = MapPanelText) }
                         return@LazyColumn
                     }
                     if (fuel.error != null) {
                         item { Text(fuel.error, fontSize = 15.sp, color = DeckColors.Orange) }
-                        item { PillButton(stringResource(R.string.retry), DeckColors.Blue, onRetry, Modifier.fillMaxWidth()) }
+                        item {
+                            PillButton(
+                                stringResource(R.string.retry), DeckColors.RouteBlue, onRetry, Modifier.fillMaxWidth(),
+                                textColor = Color.White, minHeight = 64.dp,
+                            )
+                        }
                         return@LazyColumn
                     }
                     if (!locked && guiding && detourStation != null && detourQuote != null) {
@@ -1660,7 +1798,7 @@ internal fun FuelPanel(
                     if (locked) {
                         item { Text(stringResource(R.string.map_edit_parked), fontSize = 14.sp, color = DeckColors.Orange) }
                     } else if (guiding && detourStation == null && onSelectDetourStation != null && onCalculateDetour != null) {
-                        item { Text(stringResource(R.string.map_detour_hint), fontSize = 14.sp, color = DeckColors.Gray) }
+                        item { Text(stringResource(R.string.map_detour_hint), fontSize = 14.sp, color = MapPanelText) }
                     }
                     items(fuel.stations) { station ->
                         val namedPlace = station.place.copy(
@@ -1705,19 +1843,21 @@ private fun FuelRow(
 ) {
     val name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) }
     val place = station.place.copy(name = name)
-    val surface = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(if (selected) Color(0xFF174A7A) else DeckColors.PanelHigh)
+    val surface = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(if (selected) Color(0xFF182438) else DeckColors.PanelHigh)
+        .border(if (selected) 1.5.dp else 0.dp, if (selected) DeckColors.RouteBlue else Color.Transparent, RoundedCornerShape(16.dp))
     val summary: @Composable (Modifier) -> Unit = { modifier ->
         Column(
             modifier.heightIn(min = 64.dp)
                 .then(if (onSelect != null) Modifier.semantics { this.selected = selected }
                     .clickable { onSelect(place) } else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${formatDistance(station.distanceM)} · ${stringResource(R.string.map_station_distance)}", fontSize = 13.sp, color = DeckColors.Gray)
+            Text("${formatDistance(station.distanceM)} · ${stringResource(R.string.map_station_distance)}", fontSize = 13.sp, color = MapPanelText)
             if (place.detail.isNotBlank()) {
-                Text(place.detail, fontSize = 13.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(place.detail, fontSize = 13.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1725,24 +1865,29 @@ private fun FuelRow(
         summary(surface)
     } else if (guiding) {
         Column(surface) {
-            summary(Modifier.fillMaxWidth())
-            if (selected && onCalculateDetour != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                summary(Modifier.weight(1f))
                 PillButton(
-                    stringResource(R.string.detour_calculate), DeckColors.Blue, { onCalculateDetour(place) },
-                    Modifier.fillMaxWidth().padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 16.sp,
+                    stringResource(R.string.fuel_add_stop), DeckColors.RouteBlue, { onAddStop(place) },
+                    Modifier.padding(6.dp).widthIn(min = 64.dp),
+                    textColor = Color.White, horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = cappedSp(16f, maxScale = 1.35f),
                 )
             }
-            PillButton(
-                stringResource(R.string.fuel_add_stop), DeckColors.Orange, { onAddStop(place) },
-                Modifier.fillMaxWidth().padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 16.sp,
-            )
+            if (selected && onCalculateDetour != null) {
+                PillButton(
+                    stringResource(R.string.detour_calculate), DeckColors.PanelHigh, { onCalculateDetour(place) },
+                    Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
+                    textColor = Color.White, horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = cappedSp(16f, maxScale = 1.35f),
+                )
+            }
         }
     } else {
         Row(surface, verticalAlignment = Alignment.CenterVertically) {
             summary(Modifier.weight(1f))
             PillButton(
-                stringResource(R.string.fuel_go), DeckColors.Orange, { onGo(place) },
-                Modifier.padding(6.dp).widthIn(min = 64.dp), horizontalPadding = 14.dp,
+                stringResource(R.string.fuel_go), DeckColors.RouteBlue, { onGo(place) },
+                Modifier.padding(6.dp).widthIn(min = 64.dp),
+                textColor = Color.White, horizontalPadding = 14.dp, minHeight = 64.dp, fontSize = cappedSp(16f, maxScale = 1.35f),
             )
         }
     }
@@ -1752,14 +1897,13 @@ private fun FuelRow(
 internal fun FuelDetourQuote(station: Place, ui: DetourQuoteUi, onClose: () -> Unit) {
     val quote = ui.quote
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-            .padding(12.dp).testTag("map-detour-quote"),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("map-detour-quote"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(station.name.ifBlank { stringResource(R.string.fuel_unnamed) }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Text(station.name.ifBlank { stringResource(R.string.fuel_unnamed) }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         when {
             ui.loading -> {
-                Text(stringResource(R.string.searching), fontSize = 14.sp, color = DeckColors.Gray)
+                Text(stringResource(R.string.searching), fontSize = 14.sp, color = MapPanelText)
                 PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onClose, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
             }
             quote?.status == DetourStatus.AVAILABLE -> {
@@ -1773,7 +1917,7 @@ internal fun FuelDetourQuote(station: Place, ui: DetourQuoteUi, onClose: () -> U
                 )
                 Text(
                     stringResource(R.string.detour_snapshot_tolerance, DetourContext.ORIGIN_TOLERANCE_M.toInt()),
-                    fontSize = 13.sp, color = DeckColors.Gray,
+                    fontSize = 13.sp, color = MapPanelText,
                 )
                 PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onClose, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
             }
@@ -1797,50 +1941,68 @@ private fun detourDistanceLabel(meters: Double): String =
 private fun detourDurationLabel(context: Context, seconds: Double): String =
     if (seconds <= 0.0) "0 ${context.getString(R.string.unit_minute)}" else formatDuration(context, seconds.roundToInt())
 
+/** Shows how close the turn is over its last stretch; further away an empty bar would say nothing. */
+private const val APPROACH_BAR_M = 500f
+
 @Composable
 internal fun ManeuverBanner(ui: NavUi) {
     val route = ui.route ?: return
     val maneuver = route.maneuvers.getOrNull(ui.maneuverIndex) ?: return
     val following = route.maneuvers.getOrNull(ui.maneuverIndex + 1)?.takeIf { it.type !in 4..7 && maneuver.lengthM < 400 }
-    val street = maneuver.streetNames.firstOrNull()
+    val approach = (1f - ui.distToNextM / APPROACH_BAR_M).coerceIn(0f, 1f)
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF1B6FE0), Color(0xFF0B4FB3))))
-            .padding(16.dp)
+            .background(DeckColors.RouteBlue)
+            // Drawn over the bottom padding, so its appearing never moves the text. It stays inside the card: on the
+            // edge its white melted into a light map and the card looked cut off.
+            .drawWithContent {
+                drawContent()
+                if (approach > 0f) {
+                    val inset = 22.dp.toPx()
+                    val y = size.height - 6.dp.toPx()
+                    val end = inset + (size.width - 2 * inset) * approach
+                    drawLine(Color(0x40FFFFFF), Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color.White, Offset(inset, y), Offset(end, y), 4.dp.toPx(), StrokeCap.Round)
+                }
+            }
             // A large chosen font can make the full manoeuvre taller than the short panel; keep it readable by scrolling.
             .verticalScroll(rememberScrollState())
             .testTag("map-maneuver-banner"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(maneuverIcon(maneuver.type), null, tint = Color.White, modifier = Modifier.size(64.dp))
-                if (maneuver.roundaboutExit > 0) {
-                    Text("${maneuver.roundaboutExit}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
+        Column(Modifier.padding(start = 14.dp, end = 16.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TurnArrow(maneuver, 72.dp)
+                TurnHeadline(maneuver, ui.distToNextM, distanceSize = cappedSp(38f, 1.5f), textSize = 19.sp, modifier = Modifier.weight(1f), arrivingAt = ui.arrivingAt())
             }
-            Column(modifier = Modifier.padding(start = 14.dp)) {
-                Text(formatDistance(ui.distToNextM), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text(maneuver.instruction, fontSize = 16.sp, color = Color(0xE6FFFFFF))
-                if (street != null && !maneuver.instruction.contains(street)) {
-                    Text(street, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (maneuver.roundaboutExit > 0) {
-                    Text(stringResource(R.string.roundabout_exit_fmt, maneuver.roundaboutExit), fontSize = 15.sp, color = Color(0xE6FFFFFF))
-                }
-            }
-        }
-        // Distance bar to the manoeuvre: fills up over the last 500 m.
-        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x33FFFFFF))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth((1f - ui.distToNextM / 500f).coerceIn(0f, 1f)).background(Color.White))
+            LaneRow(maneuver.lanes, ui.distToNextM)
         }
         if (following != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.then_label), fontSize = 14.sp, color = Color(0xB3FFFFFF))
-                Icon(maneuverIcon(following.type), null, tint = Color.White, modifier = Modifier.padding(horizontal = 8.dp).size(28.dp))
-                Text(following.instruction, fontSize = 14.sp, color = Color(0xE6FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.fillMaxWidth().background(Color(0x40000000)).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(stringResource(R.string.then_label), fontSize = 16.sp, color = Color(0xD9FFFFFF))
+                Icon(maneuverIcon(following.type), null, tint = Color.White, modifier = Modifier.size(30.dp))
+                val next = turnLabel(following)
+                Text(
+                    // Heard, not seen, the arrow is missing: a screen reader gets the whole sentence.
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = following.instruction.trimEnd('.') },
+                    text = next.text ?: next.plates.joinToString(" "), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
+        }
+    }
+}
+
+/** The arrow of a turn; at a roundabout the exit to take is written inside it. */
+@Composable
+internal fun TurnArrow(maneuver: Maneuver, size: Dp) {
+    Box(contentAlignment = Alignment.Center) {
+        Icon(maneuverIcon(maneuver.type), null, tint = Color.White, modifier = Modifier.size(size))
+        if (maneuver.roundaboutExit > 0) {
+            Text("${maneuver.roundaboutExit}", fontSize = cappedSp(size.value * 0.3f), fontWeight = FontWeight.Bold, color = Color.White)
         }
     }
 }
@@ -1850,25 +2012,35 @@ private fun TripBar(ui: NavUi, onStop: () -> Unit) {
     val context = LocalContext.current
     val now by rememberNowMs()
     val eta = DateFormat.getTimeFormat(context).format(Date(now + ui.remainingS * 1000L))
-    GlassPanel(Modifier.fillMaxWidth().testTag("map-trip-bar")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                // Orange when the ride is well off the plan: the time shown is RideDeck's own estimate, not the service's.
-                Text(eta, fontSize = cappedSp(26f), fontWeight = FontWeight.Bold, color = if (ui.etaDrift) DeckColors.Orange else Color.White, maxLines = 1)
-                Text("${formatDuration(context, ui.remainingS)} · ${formatDistance(ui.remainingM)}", fontSize = cappedSp(15f), color = DeckColors.Gray, maxLines = 2)
-            }
-            PillButton(
-                stringResource(R.string.finish), DeckColors.Red, onStop, Modifier.widthIn(min = 64.dp),
-                horizontalPadding = 12.dp, fontSize = cappedSp(20f),
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(38.dp)).background(MapPanelColor)
+            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(38.dp))
+            .padding(start = 24.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("map-trip-bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            // Orange when the ride is well off the plan: the time shown is RideDeck's own estimate, not the service's.
+            Text(
+                stringResource(R.string.arrival_fmt, eta), fontSize = cappedSp(22f), lineHeight = cappedSp(27f), fontWeight = FontWeight.Bold,
+                color = if (ui.etaDrift) DeckColors.Orange else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${formatDuration(context, ui.remainingS)} · ${formatDistance(ui.remainingM)}",
+                fontSize = cappedSp(17f), lineHeight = cappedSp(21f), color = MapPanelText, maxLines = 2,
             )
         }
+        PillButton(
+            stringResource(R.string.finish), DeckColors.EndRed, onStop, Modifier.widthIn(min = 104.dp),
+            minHeight = 64.dp, horizontalPadding = 14.dp, fontSize = cappedSp(18f),
+        )
     }
 }
 
 @Composable
 private fun Chip(text: String, color: Color) {
     Box(
-        Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xE6101114))
+        Modifier.clip(RoundedCornerShape(16.dp)).background(MapPanelColor)
             // Long provider/voice text stays complete (and in semantics); the bounded chip scrolls instead of
             // eliding it, and it stays a passive status label with no new action.
             .heightIn(max = 140.dp)
@@ -1910,7 +2082,7 @@ internal fun MapStatusChips(
 @Composable
 private fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.size(68.dp).clip(CircleShape).background(Color(0xE6101114))
+        modifier = Modifier.size(68.dp).clip(CircleShape).background(MapPanelColor)
             .border(1.dp, Color(0x26FFFFFF), CircleShape).hapticClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, description, tint = Color.White, modifier = Modifier.size(28.dp)) }
@@ -1923,7 +2095,7 @@ internal fun SpeedChip(shown: Int?, over: Boolean) {
     val description = stringResource(R.string.speed_readout_desc, value, unit)
     val overState = stringResource(R.string.speed_over_state)
     Column(
-        modifier = Modifier.size(72.dp).clip(CircleShape).background(Color(0xE6101114)).border(1.dp, Color(0x26FFFFFF), CircleShape)
+        modifier = Modifier.size(72.dp).clip(CircleShape).background(MapPanelColor).border(1.dp, Color(0x26FFFFFF), CircleShape)
             // The number and unit are one readout for TalkBack, not two separate labels.
             .clearAndSetSemantics {
                 contentDescription = description
@@ -1955,6 +2127,5 @@ internal fun MarkerRefresh(map: MapLibreMap?, styleReady: Boolean) {
     LaunchedEffect(map, styleReady, look) {
         val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
         style.addImage(ME_ARROW_IMAGE, markerBitmap(look), false)
-        style.getLayerAs<CircleLayer>("me-halo")?.setProperties(circleColor(look.color))
     }
 }

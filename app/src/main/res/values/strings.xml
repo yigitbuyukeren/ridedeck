@@ -170,7 +170,7 @@
     <string name="continue_trip">Continue</string>
     <string name="fuel_title">Fuel stations</string>
     <string name="fuel_searching">Looking for stops…</string>
-    <string name="fuel_none">No stops found nearby</string>
+    <string name="fuel_none">No fuel stations found nearby</string>
     <string name="fuel_failed">Could not load stops. Check your connection.</string>
     <string name="fuel_ahead">Along your route</string>
     <string name="fuel_unnamed">Fuel station</string>

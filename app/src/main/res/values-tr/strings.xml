@@ -170,7 +170,7 @@
     <string name="continue_trip">Yola devam</string>
     <string name="fuel_title">Benzinlikler</string>
     <string name="fuel_searching">Yakındaki duraklar aranıyor…</string>
-    <string name="fuel_none">Yakında durak bulunamadı</string>
+    <string name="fuel_none">Yakında benzinlik bulunamadı</string>
     <string name="fuel_failed">Duraklar alınamadı. İnternet bağlantısını kontrol et.</string>
     <string name="fuel_ahead">Rotanın üzerinde</string>
     <string name="fuel_unnamed">Benzinlik</string>

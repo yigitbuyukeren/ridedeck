@@ -2,4 +2,14 @@
     <string name="wrong_way_uturn_voice">Ters yöndesin. Güvenli olduğunda U dönüşü yap.</string>
     <string name="route_stale_error">Bu rota 10 dakikadan eski. Başlamadan önce rotayı yenile.</string>
     <string name="route_start_far_error">Konumun bu rotanın başlangıcında değil. Rotayı yeniden hesapla.</string>
+    <string name="road_curve_left">Keskin sol viraj</string>
+    <string name="road_curve_right">Keskin sağ viraj</string>
+    <string name="road_limit">Hız limiti</string>
+    <string name="road_tunnel">Tünel</string>
+    <string name="road_toll">Ücretli yol</string>
+    <string name="road_curve_voice">İleride keskin viraj var, yavaşla</string>
+    <string name="route_has_toll">Bu rotada ücretli yol var</string>
+    <string name="lanes_a11y">%1$d şerit var. Soldan %2$s numaralı şeridi kullan</string>
+    <string name="curve_voice_title">Viraj uyarısı</string>
+    <string name="curve_voice_desc">Navigasyonda yalnızca önündeki viraj için hızlıysan sesli uyarır. Haritadan hesaplanır, gözün yolda olsun.</string>
 </resources>

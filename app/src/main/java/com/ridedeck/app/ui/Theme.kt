@@ -103,6 +103,9 @@ object DeckColors {
     val Orange = Color(0xFFFF9F0A)
     val Red = Color(0xFFFF453A)
 
+    /** Fill of a button that ends something; dark enough for white text. */
+    val EndRed = Color(0xFFC62828)
+
     /** Secondary text on the always-dark map panels. For themed surfaces use [DeckPalette.muted]. */
     val Gray = Color(0xFF8E8E93)
 

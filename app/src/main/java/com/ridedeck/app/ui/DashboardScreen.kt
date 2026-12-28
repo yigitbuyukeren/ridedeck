@@ -84,6 +84,8 @@ fun DashboardScreen(vm: DashboardViewModel) {
     val cfg = com.ridedeck.app.data.VehicleProfile.AUTO.config
     val speedLimitOn by vm.speedLimitEnabled.collectAsStateWithLifecycle()
     val speedLimit by vm.speedLimit.limit.collectAsStateWithLifecycle()
+    val roadEvent by vm.roadAhead.event.collectAsStateWithLifecycle()
+    val curveVoice by vm.curveVoice.collectAsStateWithLifecycle()
     val recording by vm.trips.recording.collectAsStateWithLifecycle()
     val recordTrips by vm.recordTrips.collectAsStateWithLifecycle()
     var showTrips by remember { mutableStateOf(false) }
@@ -389,6 +391,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         inputLocked = gps.inputLocked,
                         speedShown = gps.displayKmh,
                         speedLimit = speedLimit,
+                        roadEvent = roadEvent,
                         isDay = isDay,
                         lowPower = lowPower,
                         places = places,
@@ -427,6 +430,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                                 if (!vm.nav.ui.value.navigating) vm.nav.selectPlace(place)
                                 showMap = true
                             } },
+                            roadEvent = roadEvent,
                             driving = settingsLocked,
                             onEndRoute = vm.nav::stopNavigation,
                             modifier = mod)
@@ -631,6 +635,11 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             {
                                 ToggleRow(
                                     ToggleItem(stringResource(R.string.speed_limit_title), stringResource(R.string.speed_limit_desc), speedLimitOn, onChange = vm::setSpeedLimitEnabled),
+                                )
+                            },
+                            {
+                                ToggleRow(
+                                    ToggleItem(stringResource(R.string.curve_voice_title), stringResource(R.string.curve_voice_desc), curveVoice, onChange = vm::setCurveVoice),
                                 )
                             },
                             {

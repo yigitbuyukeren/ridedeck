@@ -45,4 +45,12 @@ class InstructionTextTest {
 
     @Test fun nextStepTextGoesThroughTheSameCleaner() =
         assertEquals("Sonra Gül Sokağına doğru sağa dönün.", InstructionText.clean("Sonra Gül Sokağı caddesine doğru sağa dönün."))
+
+    @Test fun shownSentenceStartsWithACapital() {
+        assertEquals("Sola dönün.", InstructionText.sentence("sola dönün."))
+        assertEquals("İleri gidin.", InstructionText.sentence("ileri gidin."))
+        assertEquals("1597. Caddeye doğru sağa dönün.", InstructionText.sentence("1597. Cadde caddesine doğru sağa dönün."))
+        assertEquals("Turn left.", InstructionText.sentence("Turn left."))
+        assertEquals("", InstructionText.sentence(""))
+    }
 }

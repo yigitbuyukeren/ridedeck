@@ -26,6 +26,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,10 +45,14 @@ import com.ridedeck.app.R
 import com.ridedeck.app.data.FuelStation
 import com.ridedeck.app.data.FuelUi
 import com.ridedeck.app.data.GeoPoint
+import com.ridedeck.app.data.JunctionSign
+import com.ridedeck.app.data.Lane
 import com.ridedeck.app.data.Maneuver
 import com.ridedeck.app.data.NavUi
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.PlaceKind
+import com.ridedeck.app.data.RoadEvent
+import com.ridedeck.app.data.RoadEventKind
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
 import com.ridedeck.app.data.SavedPlace
@@ -354,6 +359,10 @@ class MapPanelsUiTest {
         return results.first()
     }
 
+    /** Really cut off: past the text's own box or shortened. hasVisualOverflow also fires when the box merely shrank to the text. */
+    private fun isCut(layout: TextLayoutResult): Boolean = layout.didOverflowHeight ||
+        (0 until layout.lineCount).any { layout.isLineEllipsized(it) || layout.getLineRight(it) > layout.size.width + 1f }
+
     private fun overflowReport(layout: TextLayoutResult): String =
         "text='${layout.layoutInput.text}' lines=${layout.lineCount} size=${layout.size} " +
             "constraints=${layout.layoutInput.constraints} overflowW=${layout.didOverflowWidth} " +
@@ -378,6 +387,168 @@ class MapPanelsUiTest {
         assertTrue("banner instruction left ${bounds.left}", bounds.left >= banner.left - 0.5.dp)
         assertTrue("banner instruction right ${bounds.right}", bounds.right <= banner.right + 0.5.dp)
         assertTrue("banner height ${banner.bottom - banner.top}", banner.bottom - banner.top <= 180.dp + 0.5.dp)
+    }
+
+    @Test fun bannerShowsTheRoadSignAndTheLanesToTake() {
+        val instruction = "Take exit K-30 toward Bolu/İstanbul."
+        val maneuver = Maneuver(
+            type = 20, instruction = instruction, alert = "", verbal = "", lengthM = 5_000.0, beginIndex = 0,
+            sign = JunctionSign(listOf("K-30"), listOf("Bolu", "İstanbul")),
+            lanes = listOf(Lane(Lane.THROUGH), Lane(Lane.THROUGH), Lane(Lane.SLIGHT_RIGHT, active = Lane.SLIGHT_RIGHT)),
+        )
+        val distance = mutableStateOf(5_000)
+        renderAt(356.dp, 220.dp, 1.3f) {
+            ManeuverBanner(NavUi(
+                route = Route(shape = emptyList(), maneuvers = listOf(maneuver), distanceM = 9_000.0, durationS = 300.0),
+                navigating = true, distToNextM = distance.value, remainingM = 9_000, remainingS = 300,
+            ))
+        }
+        // The sign replaces the long sentence on screen; a screen reader still gets the sentence.
+        compose.onNodeWithContentDescription("Take exit K-30 toward Bolu/İstanbul").assertIsDisplayed()
+        compose.onNodeWithText(instruction, substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("lane-row").assertDoesNotExist()
+        compose.runOnIdle { distance.value = 800 }
+        val lanes = compose.onNodeWithTag("lane-row")
+        lanes.assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(R.string.lanes_a11y, 3, "3")).assertIsDisplayed()
+        assertInside("lanes", lanes, compose.onNodeWithTag("map-maneuver-banner").getUnclippedBoundsInRoot())
+    }
+
+    @Test fun roadAheadChipStaysOnOneLineForEveryKindAtLargeFont() {
+        val event = mutableStateOf(RoadEvent(RoadEventKind.CURVE, 240, bendsRight = true))
+        renderAt(260.dp, 80.dp) { RoadAheadChip(event.value) }
+        listOf(
+            RoadEvent(RoadEventKind.CURVE, 240, bendsRight = true) to R.string.road_curve_right,
+            RoadEvent(RoadEventKind.CURVE, 240, bendsRight = false) to R.string.road_curve_left,
+            RoadEvent(RoadEventKind.TUNNEL, 600) to R.string.road_tunnel,
+            RoadEvent(RoadEventKind.TOLL, 1_500) to R.string.road_toll,
+            RoadEvent(RoadEventKind.LIMIT, 300, 50) to R.string.road_limit,
+        ).forEach { (next, label) ->
+            compose.runOnIdle { event.value = next }
+            val labelNode = compose.onNodeWithText(string(label), useUnmergedTree = true)
+            val distanceNode = compose.onNodeWithText(formatDistance(next.distanceM), useUnmergedTree = true)
+            labelNode.assertIsDisplayed()
+            distanceNode.assertIsDisplayed()
+            assertEquals(1, lineCount(labelNode))
+            val labelLayout = textLayout(labelNode)
+            assertTrue(overflowReport(labelLayout), !isCut(labelLayout))
+            assertEquals(1, lineCount(distanceNode))
+            val distanceLayout = textLayout(distanceNode)
+            assertTrue(overflowReport(distanceLayout), !isCut(distanceLayout))
+        }
+        compose.onNodeWithTag("road-ahead").assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(R.string.speed_limit_a11y, 50), substring = true).assertExists()
+    }
+
+    @Test fun bannerShowsPlateAndRoadNameWhileScreenReaderGetsFullInstruction() {
+        val instruction = "Turn right onto D400 / Atatürk Bulvarı."
+        val maneuver = Maneuver(
+            type = 10, instruction = instruction, alert = "", verbal = "", lengthM = 500.0, beginIndex = 0,
+            streetNames = listOf("D400", "Atatürk Bulvarı"),
+        )
+        renderAt(356.dp, 220.dp, 1f) {
+            ManeuverBanner(NavUi(
+                route = Route(shape = emptyList(), maneuvers = listOf(maneuver), distanceM = 1_000.0, durationS = 120.0),
+                navigating = true, distToNextM = 300, remainingM = 1_000, remainingS = 120,
+            ))
+        }
+        compose.onNodeWithText("D400", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Turn right onto D400 / Atatürk Bulvarı").assertIsDisplayed()
+        compose.onNodeWithText(instruction, substring = true).assertDoesNotExist()
+    }
+
+    @Test fun bannerKeepsRoundaboutSentenceAndShowsExitNumber() {
+        val instruction = "Enter the roundabout and take the 3rd exit."
+        val maneuver = Maneuver(
+            type = 26, instruction = instruction, alert = "", verbal = "", lengthM = 200.0, beginIndex = 0,
+            roundaboutExit = 3, streetNames = listOf("D400", "Atatürk Bulvarı"),
+        )
+        renderAt(356.dp, 220.dp, 1f) {
+            ManeuverBanner(NavUi(
+                route = Route(shape = emptyList(), maneuvers = listOf(maneuver), distanceM = 1_000.0, durationS = 120.0),
+                navigating = true, distToNextM = 200, remainingM = 1_000, remainingS = 120,
+            ))
+        }
+        compose.onNodeWithText("Enter the roundabout and take the 3rd exit").assertIsDisplayed()
+        compose.onNodeWithText("3").assertIsDisplayed()
+        compose.onNodeWithText("D400", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun bannerShowsDestinationFarFromArrivalAndSentenceWithin100m() {
+        val instruction = "You have arrived at your destination."
+        val maneuver = Maneuver(type = 4, instruction = instruction, alert = "", verbal = "", lengthM = 0.0, beginIndex = 0)
+        val distance = mutableStateOf(450)
+        renderAt(356.dp, 220.dp, 1f) {
+            ManeuverBanner(NavUi(
+                destination = place("Kadıköy İskelesi"),
+                route = Route(shape = emptyList(), maneuvers = listOf(maneuver), distanceM = 450.0, durationS = 60.0),
+                navigating = true, distToNextM = distance.value, remainingM = distance.value, remainingS = 60,
+            ))
+        }
+        compose.onNodeWithText("Kadıköy İskelesi").assertIsDisplayed()
+        compose.onNodeWithText("You have arrived at your destination", substring = true).assertDoesNotExist()
+
+        compose.runOnIdle { distance.value = 80 }
+        compose.onNodeWithText("You have arrived at your destination").assertIsDisplayed()
+        compose.onNodeWithText("Kadıköy İskelesi").assertDoesNotExist()
+    }
+
+    @Test fun routeCardExternalAndSaveShareRowAtFont1AndStackAtFont2In356dp() {
+        val fontScale = mutableStateOf(1f)
+        val extLabel = string(R.string.open_external_label)
+        val saveLabel = string(R.string.save_place_label)
+        compose.setContent {
+            val configuration = Configuration(context.resources.configuration).apply { this.fontScale = fontScale.value }
+            val density = Density(context.createConfigurationContext(configuration))
+            DeckTheme {
+                CompositionLocalProvider(LocalDensity provides density) {
+                    Box(Modifier.size(356.dp, 440.dp)) {
+                        RouteCard(
+                            ui = NavUi(route = route(9_000.0, 700.0), destination = place("Hedef")),
+                            options = RouteOptions(),
+                            onOptions = {},
+                            canOpenExternal = true,
+                            saved = false,
+                            onSave = {},
+                            onStart = {},
+                            onCancel = {},
+                            onChoose = {},
+                            onAddStop = {},
+                            onRemoveStop = {},
+                            externalNavApps = listOf(NavApp("Test Harita", "com.test.maps")),
+                        )
+                    }
+                }
+            }
+        }
+        fun assertComplete(tag: String, expected: String) {
+            val text = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            text.assertTextEquals(expected).assertIsDisplayed()
+            val layout = textLayout(text)
+            assertTrue("cut off: ${overflowReport(layout)}", !isCut(layout))
+        }
+
+        val ext1 = compose.onNodeWithTag("map-external-app-action")
+        val save1 = compose.onNodeWithTag("map-save-action")
+        assertTargetAtLeast64("external font 1", ext1)
+        assertTargetAtLeast64("save font 1", save1)
+        assertComplete("map-external-app-label", extLabel)
+        assertComplete("map-save-action-label", saveLabel)
+        val extBounds1 = ext1.getUnclippedBoundsInRoot()
+        val saveBounds1 = save1.getUnclippedBoundsInRoot()
+        assertTrue("expected side by side at font 1.0: ext=$extBounds1 save=$saveBounds1", extBounds1.right <= saveBounds1.left + 0.5.dp)
+        assertTrue("expected same row at font 1.0: ext=$extBounds1 save=$saveBounds1", kotlin.math.abs((extBounds1.top - saveBounds1.top).value) <= 1f)
+
+        compose.runOnIdle { fontScale.value = 2f }
+        val ext2 = compose.onNodeWithTag("map-external-app-action").performScrollTo()
+        assertTargetAtLeast64("external font 2", ext2)
+        assertComplete("map-external-app-label", extLabel)
+        val extBounds2 = ext2.getUnclippedBoundsInRoot()
+        val save2 = compose.onNodeWithTag("map-save-action").performScrollTo()
+        assertTargetAtLeast64("save font 2", save2)
+        assertComplete("map-save-action-label", saveLabel)
+        val saveBounds2 = save2.getUnclippedBoundsInRoot()
+        assertTrue("expected stacked at font 2.0: ext=$extBounds2 save=$saveBounds2", extBounds2.bottom <= saveBounds2.top + 0.5.dp)
     }
 
     @Test fun mapPanelWidthUsesTheActualMapParentAndAdaptsItsControls() {
@@ -460,7 +631,7 @@ class MapPanelsUiTest {
         val textBounds = text.getUnclippedBoundsInRoot()
         assertTrue(
             "external label was truncated: ${overflowReport(layout)} action=$actionBounds text=$textBounds",
-            !layout.hasVisualOverflow,
+            !isCut(layout),
         )
         assertTrue("external label must not be ellipsized: ${overflowReport(layout)}", (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
         assertInside("external label", text, actionBounds)
@@ -492,7 +663,7 @@ class MapPanelsUiTest {
         text.assertTextEquals(label).assertIsDisplayed()
         val layout = textLayout(text)
         assertTrue("large external label should wrap", layout.lineCount >= 2)
-        assertTrue("large external label was truncated: ${overflowReport(layout)}", !layout.hasVisualOverflow)
+        assertTrue("large external label was truncated: ${overflowReport(layout)}", !isCut(layout))
         assertInside("large external label", text, action.getUnclippedBoundsInRoot())
     }
 

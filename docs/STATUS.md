@@ -12,6 +12,17 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-28 — Navigasyon yenilemesi (henüz yayımlanmadı)
+
+- **Dönüş kartı** · Haritada ve ana ekranda aynı mavi kart kullanılır: ok, mesafe, yol tabelası veya yol adı ve kullanılacak şeritler. Dönel kavşak, feribot ve adsız yolda tam cümle kalır. Hedefe 100 m kalana kadar "vardınız" yerine hedefin adı yazar.
+- **Yolun ilerisi** · Daha düşük hız sınırı, tünel, ücretli yol ve hızlı girilen keskin viraj, işareti ve uzaklığıyla gösterilir. Viraj rota çizgisinden telefonda hesaplanır. Sesli uyarı Ayarlar > Harita'dan kapatılır.
+- **Paneller** · Arama, rota önizleme, yer kaydetme, benzinlik ve varış panelleri aynı renk, köşe ve 64 dp satır ölçüsünü kullanır. Gece haritasındaki yer adları okunur renktedir. Araç ve rota, panel ile düğmelerin arasında kalan görünür alana ortalanır.
+- **Düzeltilen hatalar** · **Tüm rotayı göster** rotanın tamamını göstermiyordu. Önizlemede araç **Kapat** düğmesinin altında kalabiliyordu. Kart, hedefe 900 m varken vardığını söylüyordu.
+- **Yerel kontrol** · Debug JVM 924/924, atlanan yok; Lint 0 hata, 91 uyarı, 3 ipucu. Debug ve cihaz testi APK'ları derlendi.
+- **Arayüz testleri** · API 35 emülatöründe ilgili 12 sınıftaki 84 testin hepsi son derlemede geçti. İlk turda 81'i geçti; kalan 3'ü emülatörün grafik servisi yavaşladığı için düştü (Ayarlar ekranında bile tek kare 1–2 sn, ekran görüntüsü sınırı 2 sn). Emülatör süreci yenilenince aynı APK ile üçü de geçti.
+- **Emülatörde gezilen akışlar** · Arama, benzinlik, önizleme, simüle sürüş (şerit, hız sınırı değişimi, viraj, tünel), varış ve durdurma; Türkçe/İngilizce, gece görünümü ve 800×360 dp ekran.
+- **Sınırlar** · Şerit ve tabela verisi yalnız OpenStreetMap'te işlenmiş kavşaklarda çıkar. Canlı trafik kaynağı yoktur. Sürüm ve imza değişmedi.
+
 ## 2026-12-28 — Panel ve sürüş kontrolleri (henüz yayımlanmadı)
 
 - **Panel ve ayarlar** · Sol menüde renkli kare simgeler, hız kartında kalın kadran ve park hâlinde eşit yükseklikte iki kart bulunur. Simgelerin erişilebilir adları korunur. GPS izni ve sinyal kaybı uyarıları kadranın üstünde yer alır. Yönlendirmede harita genişler. Etkin oynatma oturumu kısa bir satıra sığar. İlk açılışta hassas konum açıklanır. Altı ayar bölümüne **Tüm ayarlar** üzerinden erişilebilir. SOS kartı eksik kurulum adımını gösterir.

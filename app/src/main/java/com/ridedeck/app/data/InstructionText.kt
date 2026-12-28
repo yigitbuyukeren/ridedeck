@@ -31,6 +31,11 @@ object InstructionText {
         RegexOption.IGNORE_CASE,
     )
 
+    /** The sentence for the screen. The tr-TR templates start in lower case on unnamed roads ("sola dönün."). */
+    fun sentence(text: String): String = clean(text).replaceFirstChar { it.titlecase(TURKISH) }
+
+    private val TURKISH = java.util.Locale.forLanguageTag("tr")
+
     fun clean(text: String): String =
         genericRoad.replace(
             doubledType.replace(text) { m ->

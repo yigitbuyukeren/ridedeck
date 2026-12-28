@@ -15,6 +15,7 @@ import com.ridedeck.app.data.PinnedApps
 import com.ridedeck.app.data.SavedPlaces
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import com.ridedeck.app.data.RoadAheadController
 import com.ridedeck.app.data.SpeedLimitController
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -247,9 +248,26 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private val limitActive: StateFlow<Boolean> =
         combine(speedLimitEnabled, guiding) { on: Boolean, navigating: Boolean -> on && navigating }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val curveVoice = MutableStateFlow(Prefs.curveVoice(app))
+
+    /** What the guided route itself knows about the road: limits, tunnels, tolls and bends. */
+    val roadAhead: RoadAheadController = RoadAheadController(
+        viewModelScope, nav.ui, location.state, showLimits = { speedLimitEnabled.value },
+    ) {
+        if (curveVoice.value && VoiceGate.maySpeakSpeedLimit(nav.ui.value.navigating, call.state.value.phase == CallPhase.IDLE)) {
+            announcer.speak(app.getString(R.string.road_curve_voice), com.ridedeck.app.data.SpeechPriority.SPEED_LIMIT)
+        }
+    }
+
+    fun setCurveVoice(enabled: Boolean) {
+        Prefs.setCurveVoice(getApplication(), enabled)
+        curveVoice.value = enabled
+    }
+
     val speedLimit = SpeedLimitController(
         viewModelScope, location.state, limitActive,
         repo = com.ridedeck.app.data.SpeedLimitRepository { profileNow.config.costing },
+        routeLimit = { roadAhead.limit },
     ) { limit ->
         val callIdle = call.state.value.phase == CallPhase.IDLE
         if (VoiceGate.maySpeakSpeedLimit(limitActive.value, callIdle)) {

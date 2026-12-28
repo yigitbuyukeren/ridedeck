@@ -11,6 +11,7 @@ object Prefs {
     private const val KEY_READ_MESSAGES = "read_messages_aloud"
     private const val KEY_RECORD_TRIPS = "record_trips"
     private const val KEY_SPEED_LIMIT = "speed_limit"
+    private const val KEY_CURVE_VOICE = "curve_voice"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_PLACES = "saved_places"
     private const val KEY_RECENT_PLACES = "recent_places"
@@ -112,6 +113,13 @@ object Prefs {
 
     fun setSpeedLimit(context: Context, enabled: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_SPEED_LIMIT, enabled).apply()
+    }
+
+    fun curveVoice(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_CURVE_VOICE, true)
+
+    fun setCurveVoice(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_CURVE_VOICE, enabled).apply()
     }
 
     fun themeMode(context: Context): ThemeMode =
