@@ -83,9 +83,10 @@ fun DockStatus(battery: BatteryState) {
         level,
     )
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().testTag("dock-status")) {
-        // Auto-size keeps "12:03 AM" (and long locale formats) inside the 96 dp rail at any font scale.
+        // Keep a gutter next to the gauge even when a 12-hour clock fills the rail.
         Text(
             time,
+            modifier = Modifier.padding(horizontal = 6.dp),
             autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 26.sp),
             fontWeight = FontWeight.Bold,
             color = palette.text,

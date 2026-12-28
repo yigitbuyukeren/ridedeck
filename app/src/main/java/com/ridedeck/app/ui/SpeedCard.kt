@@ -118,10 +118,6 @@ fun SpeedCard(
         labels.map { textMeasurer.measure(it.text, TextStyle(fontSize = labelSize, color = tickColor, fontWeight = FontWeight.Medium)) }
     }
     var showDebug by remember { mutableStateOf(false) }
-    // The upright phone leaves a short, wide card: slimmer ring and margin give the labels and the number more room.
-    val narrow = isNarrowScreen()
-    val ringPad = if (narrow) 8.dp else 12.dp
-    val ringStroke = if (narrow) 9.dp else 12.dp
     // Over-limit is spoken as a state and shown as a small label beside the unit, never colour alone.
     val over = !unknown && SpeedLimitMath.isOver(gps.speedKmh, limit)
     val overLabel = stringResource(R.string.speed_over_label)
@@ -142,9 +138,13 @@ fun SpeedCard(
         val needsPill = !gps.hasFix && !locationGranted
         val short = maxHeight < 290.dp
         val compact = short || maxWidth < 250.dp
+        val controls = onSos != null || limit != null || needsPill && !gps.inputLocked || tracking || recording || compact
+        // A short message can sit under the unit. Longer permission and signal warnings need the full header.
+        val gpsUnderSpeed = !unknown && !compact && !showDebug && maxHeight >= 340.dp && maxWidth >= 300.dp &&
+            onSos == null && limit == null
         Column(Modifier.fillMaxSize().padding(vertical = if (short) 4.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!short) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 30.dp),
+            if (!short && !gpsUnderSpeed) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 30.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (!unknown) {
                     GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = !showDebug })
@@ -154,10 +154,14 @@ fun SpeedCard(
                         color = warningColor(palette), fontSize = cappedSp(14f), maxLines = 2,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
-                if (!tracking && !recording && !compact && !showDebug) Text(tripsHint,
+                if (!controls && !showDebug) Text(tripsHint,
                     color = palette.muted, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium, maxLines = 1)
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // Keep a broad, round-ended dial, thinning it only when the controls leave little space.
+                val diameter = minOf(maxHeight, maxWidth)
+                val ringPad = if (diameter >= 300.dp) 16.dp else 9.dp
+                val ringStroke = (diameter * 0.076f).coerceIn(10.dp, 26.dp)
                 val density = LocalDensity.current
                 val effScale = density.fontScale.coerceAtMost(1.15f)
                 val labelHeightDp = with(density) { (labelLayouts.firstOrNull()?.size?.height ?: 0).toDp().value }
@@ -166,9 +170,9 @@ fun SpeedCard(
                     cardHeight = maxHeight.value, cardWidth = maxWidth.value,
                     padding = ringPad.value, stroke = ringStroke.value, labelHeight = labelHeightDp,
                     fontScale = effScale, digits = speedText.length,
-                    belowNominal = 30f, baseSp = 92f,
+                    belowNominal = if (gpsUnderSpeed) 66f else 30f, baseSp = 92f,
                 )
-                if (minOf(maxHeight, maxWidth) >= 130.dp) Canvas(
+                if (diameter >= 130.dp) Canvas(
                     modifier = Modifier.fillMaxHeight().aspectRatio(1f).padding(ringPad)
                 ) {
                     val stroke = ringStroke.toPx()
@@ -229,18 +233,24 @@ fun SpeedCard(
                             )
                         }
                     }
+                    if (gpsUnderSpeed) {
+                        GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = true }, Modifier.padding(top = 10.dp))
+                    }
+                }
+                if (gpsUnderSpeed && !controls) {
+                    Text(tripsHint, color = palette.muted, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium,
+                        maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 16.dp))
                 }
             }
-            val controls = onSos != null || limit != null || needsPill && !gps.inputLocked || tracking || recording || compact
             if (controls) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (onSos != null) SosButton(onSos)
                     if (needsPill && !gps.inputLocked) {
-                        PillButton(permissionLabel ?: stringResource(R.string.panel_allow), DeckColors.RouteBlue,
-                            onGrantLocation, Modifier.weight(1f), minHeight = 64.dp, fontSize = cappedSp(16f),
-                            horizontalPadding = 8.dp)
+                        PillButton(permissionLabel ?: stringResource(R.string.panel_allow), DeckColors.Blue,
+                            onGrantLocation, Modifier.weight(1f, fill = false), minHeight = 64.dp, fontSize = cappedSp(18f),
+                            horizontalPadding = 20.dp)
                     } else {
                         Text(if (short && unknown) stringResource(if (hadSpeed) R.string.gps_lost else R.string.gps_waiting)
                             else tripsHint,

@@ -7,8 +7,7 @@
     <string name="panel_recording">Recording trip</string>
     <string name="panel_tracking_only">Tracking · recording off</string>
     <string name="panel_allow">Allow location</string>
-    <string name="panel_title">Where to?</string>
-    <string name="panel_search">Choose destination</string>
+    <string name="dock_map">Open map</string>
     <string name="panel_no_route">No route selected</string>
     <string name="panel_preview">View route</string>
     <string name="panel_stop">End route</string>

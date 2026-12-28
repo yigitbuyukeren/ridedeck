@@ -20,7 +20,6 @@
     <string name="speed_over_label">AŞIM</string>
     <string name="speed_over_state">Limit üstü</string>
     <string name="nav_empty_hint">Yer ara veya haritadan bir nokta seç.</string>
-    <string name="nav_pick_on_map">Haritadan seç</string>
     <string name="media_no_player">Uyumlu müzik uygulaması bulunamadı</string>
     <string name="save_place_add_desc">Yeri kaydet</string>
     <string name="save_place_remove_desc">Kayıtlı yeri kaldır</string>

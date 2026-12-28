@@ -433,7 +433,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                     }
                     val mediaCard: @Composable (Modifier) -> Unit = { mod ->
                         if (needsMediaSetup) {
-                            MusicSetupRow(mod, onClick = requestMedia)
+                            MusicSetupCard(mod, onClick = requestMedia)
                         } else if (navUi.navigating && mediaState.hasSession) {
                             PlaybackStrip(mediaState, vm.media, { showNowPlaying = true }, mod)
                         } else {
@@ -469,17 +469,17 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         mediaState.hasAccess, mediaState.hasSession)
                     Row(
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         speedCard(Modifier.weight(1f).fillMaxSize())
                         if (slots.isNotEmpty()) {
                             Column(
-                                modifier = Modifier.weight(if (navUi.navigating) 1.85f else 1.5f).fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(if (navUi.navigating) 1.45f else 1.15f).fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 slots.forEach { card ->
                                     val compact = card == DashCard.MEDIA && slots.size > 1 &&
-                                        (needsMediaSetup || navUi.navigating && mediaState.hasSession)
+                                        navUi.navigating && mediaState.hasSession
                                     slotCard(card, if (compact) Modifier.fillMaxWidth().height(84.dp)
                                         else Modifier.weight(1f).fillMaxSize())
                                 }
@@ -524,9 +524,9 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 }
             } else null
 
-            Row(modifier = Modifier.fillMaxSize().padding(end = 12.dp, top = 6.dp, bottom = 10.dp)) {
+            Row(modifier = Modifier.fillMaxSize().padding(end = 16.dp, top = 8.dp, bottom = 12.dp)) {
                 dock()
-                content(Modifier.weight(1f).fillMaxSize().padding(start = 8.dp, top = 8.dp, bottom = 8.dp))
+                content(Modifier.weight(1f).fillMaxSize())
             }
             alert?.invoke(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
 

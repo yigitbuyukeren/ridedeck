@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.layout.height
 import com.ridedeck.app.data.DashCard
 import androidx.compose.material.icons.rounded.Pause
@@ -268,21 +267,37 @@ internal fun dashboardCards(
 }
 
 @Composable
-internal fun MusicSetupRow(modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun MusicSetupCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = LocalDeckPalette.current
-    Row(modifier.card(22).pressClickable(pressedScale = 0.98f, onClick = onClick).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(46.dp).clip(CircleShape).background(palette.cardHigh), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.MusicNote, null, tint = if (palette.isDay) DeckColors.RouteBlue else DeckColors.Cyan,
-                modifier = Modifier.size(28.dp))
+    val shape = RoundedCornerShape(28.dp)
+    BoxWithConstraints(
+        modifier.clip(shape)
+            .background(Brush.verticalGradient(listOf(palette.card, palette.mediaBase)))
+            .border(1.dp, palette.border, shape),
+    ) {
+        val compact = maxHeight < 178.dp
+        val showTitle = maxHeight >= 126.dp
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        ) {
+            if (showTitle) Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.MusicNote, null, tint = if (palette.isDay) dangerColor(palette) else Color(0xFFFF6175),
+                    modifier = Modifier.size(26.dp))
+                Text(stringResource(if (compact) R.string.dock_music else R.string.panel_music), fontSize = cappedSp(20f),
+                    fontWeight = FontWeight.SemiBold, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!compact) Text(
+                stringResource(R.string.panel_music_hint), color = palette.textSecondary, fontSize = cappedSp(15f),
+                lineHeight = cappedSp(18f), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            )
+            PillButton(stringResource(if (compact) R.string.panel_music else R.string.grant_access), DeckColors.Blue, onClick,
+                minHeight = 64.dp, horizontalPadding = 22.dp, fontSize = cappedSp(18f), singleLine = true)
         }
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.panel_music), fontSize = cappedSp(18f), fontWeight = FontWeight.SemiBold,
-                color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(stringResource(R.string.panel_music_hint), fontSize = cappedSp(14f), lineHeight = cappedSp(18f),
-                color = palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
     }
 }
 

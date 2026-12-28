@@ -32,7 +32,7 @@ Ayrıntılar için başlıklara dokun.
 - Rota, benzinlik, hız limiti ve hava durumu servis depoları merkezi iptal edilebilir HTTP katmanını kullanır; istek iptali ağ çağrısını da kapatır ve yavaş yanıt diğer kullanıcı eylemlerini bekletmez. Harita motorunun karo istekleri bu katmanın dışındadır. Yerel gecikme testleri gerçek sağlayıcı/Android ağ davranışının saha kanıtı değildir.
 - **Sürüşe hazır mı?** paneli ilk izin ekranından isteğe bağlı olarak veya Ayarlar → Genel üzerinden açılır. Konum/GPS, ağ, harita, ses ve izin durumlarını nedenleriyle gösterir; sürüşü başlatmayı engellemez ve hareket hâlinde ayar erişimi mevcut kilide tabidir. İzin bilgileri ekrana her dönüşte (RESUMED) tazelenir; eksik SMS izni satırı yalnız uygulamanın izin ayarlarını açar, gerçek SMS göndermez. Bilinmeyen yerel karo deposu hazır sayılmaz; SOS yapılandırması mesaj teslimi veya güvenlik garantisi değildir.
 - Ayarlar kartları ortak yarıçap, iç boşluk ve başlık/açıklama ölçülerini kullanır; altı sayfa aynı kart ritmini korur.
-- Hız kartında GPS durumu; büyük, hızlı bakışta kolay basılabilen tuşlar; ekranlar arasında kısa geçiş animasyonları (ısı koruması açıkken kapanır)
+- Soldaki renkli simgeler navigasyonu, müziği, telefonu ve park hâlinde ayarları açar. Hız kadranının yanındaki iki kart park hâlinde eşit alan paylaşır. İzin ve sinyal uyarıları kadran yazılarından ayrıdır. Ekranlar arası geçiş animasyonları ısı koruması açıkken kapanır.
 - Yatay düzen iki yönde de aynıdır: telefon 180° çevrilince çentik bir yandan öbür yana geçse de arayüz kaymaz; güvenli boşluk iki yana eşit verilir
 - Türkçe ve İngilizce arayüz; sesli yönlendirme uygulama diline göre konuşur (Android 13+ per-app locale dahil; Türkçe uygulamada Türkçe talimat ve ses, desteklenmeyen dillerde İngilizce)
 

@@ -7,8 +7,7 @@
     <string name="panel_recording">Kaydediliyor</string>
     <string name="panel_tracking_only">Takip açık · kayıt kapalı</string>
     <string name="panel_allow">Konuma izin ver</string>
-    <string name="panel_title">Nereye gidelim?</string>
-    <string name="panel_search">Hedef seç</string>
+    <string name="dock_map">Haritayı aç</string>
     <string name="panel_no_route">Rota seçilmedi</string>
     <string name="panel_preview">Rotayı gör</string>
     <string name="panel_stop">Rotayı bitir</string>

@@ -20,7 +20,6 @@
     <string name="speed_over_label">OVER</string>
     <string name="speed_over_state">Over speed limit</string>
     <string name="nav_empty_hint">Search or pick a point on the map.</string>
-    <string name="nav_pick_on_map">Pick on map</string>
     <string name="media_no_player">No compatible music app found</string>
     <string name="save_place_add_desc">Save place</string>
     <string name="save_place_remove_desc">Remove saved place</string>

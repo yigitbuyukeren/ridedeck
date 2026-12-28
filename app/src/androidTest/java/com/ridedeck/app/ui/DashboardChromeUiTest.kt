@@ -76,9 +76,11 @@ class DashboardChromeUiTest {
 
     private fun assertTargetAtLeast64(description: String, node: SemanticsNodeInteraction) {
         node.assertIsDisplayed()
-        val bounds = node.getUnclippedBoundsInRoot()
-        assertTrue("$description width is ${bounds.right - bounds.left}", bounds.right - bounds.left >= 64.dp)
-        assertTrue("$description height is ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top >= 64.dp)
+        // Compare measured pixels directly. Subtracting two fractional dp positions can turn 64 into 63.999992.
+        val minimum = with(compose.density) { 64.dp.roundToPx() }
+        val size = node.fetchSemanticsNode().size
+        assertTrue("$description width is ${size.width}px, minimum $minimum", size.width >= minimum)
+        assertTrue("$description height is ${size.height}px, minimum $minimum", size.height >= minimum)
     }
 
     private fun assertInside(description: String, node: SemanticsNodeInteraction, container: DpRect) {
@@ -208,6 +210,64 @@ class DashboardChromeUiTest {
             }
         }
         return sum / count
+    }
+
+    @Test fun iconDockKeepsNamedSquareTargetsAndHidesSettingsOnMotion() {
+        val driving = mutableStateOf(false)
+        var opened = 0
+        renderAtScale(96.dp, 411.dp, 1f) {
+            Dock(
+                battery = BatteryState(percent = 85, tempC = 31.4f, charging = true, hasReading = true),
+                onNavigation = { opened++ }, onMusic = {}, onPhone = {}, driving = driving.value,
+            )
+        }
+        val settings = compose.onNodeWithContentDescription(string(R.string.apps_settings))
+        settings.assertIsDisplayed()
+        compose.runOnIdle { driving.value = true }
+        settings.assertDoesNotExist()
+        for (id in listOf(R.string.nav_title, R.string.dock_music, R.string.perm_phone)) {
+            val tile = compose.onNodeWithContentDescription(string(id))
+            assertTargetAtLeast64(string(id), tile)
+            val bounds = tile.getUnclippedBoundsInRoot()
+            assertEquals((bounds.right - bounds.left).value, (bounds.bottom - bounds.top).value, 0.5f)
+            compose.onNodeWithText(string(id), useUnmergedTree = true).assertDoesNotExist()
+        }
+        compose.onNodeWithContentDescription(string(R.string.nav_title)).performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test fun parkedMapButtonClearsThePositionMarkerAtLargeFont() {
+        renderAt(280.dp, 140.dp) {
+            NavCard(
+                nav = NavUi(), places = emptyList(), weather = null, me = LocationState(),
+                isDay = false, lowPower = false, onOpenMap = {}, onGoTo = {},
+                modifier = Modifier.fillMaxSize().testTag("parked-map"),
+            )
+        }
+        val button = compose.onNodeWithText(string(R.string.dock_map))
+        assertTargetAtLeast64("open map", button)
+        val card = compose.onNodeWithTag("parked-map")
+        val bounds = card.getUnclippedBoundsInRoot()
+        val pixels = card.captureToImage().toPixelMap()
+        // Sample the blue centre across the marker, allowing for its 4 dp white rim.
+        val marker = (0 until pixels.width).first { x ->
+            val color = pixels[x, (pixels.height * 0.74f).toInt()]
+            color.blue - color.red > 0.6f
+        }
+        val markerLeft = bounds.left + (bounds.right - bounds.left) * (marker.toFloat() / pixels.width) - 4.dp
+        assertTrue("map button crowds the marker", button.getUnclippedBoundsInRoot().right + 4.dp <= markerLeft)
+    }
+
+    @Test fun parkedMusicCardKeepsItsActionInsideShortLandscapeAtLargeFont() {
+        var opened = 0
+        renderAt(280.dp, 140.dp) {
+            MusicSetupCard(Modifier.fillMaxSize().testTag("music-setup")) { opened++ }
+        }
+        val button = compose.onNodeWithText(string(R.string.panel_music))
+        assertTargetAtLeast64("music setup", button)
+        assertInside("music setup", button, compose.onNodeWithTag("music-setup").getUnclippedBoundsInRoot())
+        button.performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test fun dockTilesStayAt64AndTheStatusIsPinnedAt411Font2() {
