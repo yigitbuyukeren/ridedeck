@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trips_gps_start">Start GPS tracking</string>
+    <string name="trips_gps_stop">Stop GPS tracking</string>
+    <string name="trips_gps_idle">Once started, GPS tracking continues with the screen off.</string>
+    <string name="trips_gps_active">GPS tracking is on</string>
+    <string name="trips_gps_stopping">Stopping GPS tracking…</string>
+    <string name="trips_history_off">Trip recording is off</string>
+    <string name="trips_history_on">Trip recording is enabled</string>
+    <string name="trips_history_locked">Stop driving to view or manage trip history.</string>
+    <string name="trips_history_enable">GPS tracking alone does not save trips. To save them, turn on “%1$s” in Settings → General.</string>
+    <plurals name="trips_history_start">
+        <item quantity="one">With the app on screen or GPS tracking active, recording starts after %1$d GPS reading at %2$s or faster.</item>
+        <item quantity="other">With the app on screen or GPS tracking active, recording starts after %1$d consecutive GPS readings at %2$s or faster.</item>
+    </plurals>
+    <plurals name="trips_history_minimum">
+        <item quantity="one">A trip is saved only after at least %1$s and %2$d second of moving time.</item>
+        <item quantity="other">A trip is saved only after at least %1$s and %2$d seconds of moving time.</item>
+    </plurals>
+    <string name="trips_stop_gps_title">Stop GPS tracking?</string>
+    <string name="trips_stop_gps_body">Tracking will stop. Your trip history will stay on this device.</string>
+    <string name="trips_last_saved">Last trip saved</string>
+    <string name="trips_saved_stats">Total %1$s · Moving %2$s · Distance %3$s</string>
+    <string name="trips_not_saved">Last trip not saved</string>
+    <string name="trips_short_distance">Distance was under %1$s.</string>
+    <plurals name="trips_short_moving">
+        <item quantity="one">Moving time was under %1$d second.</item>
+        <item quantity="other">Moving time was under %1$d seconds.</item>
+    </plurals>
+    <plurals name="trips_short_both">
+        <item quantity="one">Distance was under %1$s and moving time was under %2$d second.</item>
+        <item quantity="other">Distance was under %1$s and moving time was under %2$d seconds.</item>
+    </plurals>
+</resources>

@@ -88,6 +88,46 @@ class PhoneReadabilityUiTest {
         compose.onNodeWithTag("phone-key-5").assertIsDisplayed()
     }
 
+    @Test fun motionHidesSystemSetupAndLocksKeypadInBothThemesAtLargeFont() {
+        val day = mutableStateOf(true)
+        val moving = mutableStateOf(true)
+        compose.setContent {
+            val config = Configuration(context.resources.configuration).apply {
+                fontScale = 2f
+                screenWidthDp = 914
+                screenHeightDp = 411
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+            }
+            CompositionLocalProvider(
+                LocalDensity provides Density(context.createConfigurationContext(config)),
+                LocalConfiguration provides config,
+            ) {
+                DeckTheme(isDay = day.value) {
+                    PhoneScreen(
+                        recents = emptyList(), contacts = emptyList(), hasAccess = false,
+                        keypadLocked = moving.value, initialNumber = null, dialerHint = true,
+                        onGrantAccess = { error("Permission request") }, onSetDialer = { error("Dialer request") },
+                        onDial = { _, _ -> error("Call") }, modifier = Modifier.requiredSize(914.dp, 411.dp),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("phone-dialer-hint").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.phone_allow)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.panel_park_setup)).assertIsDisplayed()
+        compose.onNodeWithTag("phone-tab-keypad").performClick()
+        for (isDay in listOf(true, false)) {
+            compose.runOnIdle { day.value = isDay }
+            compose.onNodeWithText(context.getString(R.string.phone_keypad_locked)).assertIsDisplayed()
+            compose.onNodeWithTag("phone-key-5").assertIsNotEnabled()
+            compose.onNodeWithText(context.getString(R.string.phone_call)).assertIsNotEnabled()
+        }
+        compose.runOnIdle { moving.value = false }
+        compose.onNodeWithTag("phone-tab-recents").performClick()
+        compose.onNodeWithTag("phone-dialer-hint").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.phone_allow)).assertIsDisplayed()
+    }
+
     @Test fun dialerHintActionIsJustARequestAndDoesNotDial() {
         var setDialer by mutableIntStateOf(0)
         var dials by mutableIntStateOf(0)

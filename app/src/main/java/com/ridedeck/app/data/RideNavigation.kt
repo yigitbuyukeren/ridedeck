@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One in-memory navigation/TTS/audio session per process. Activity and ViewModel are only clients. */
 class RideNavigation(
@@ -60,19 +61,24 @@ class RideNavigation(
     }
     private val geometryStore = RouteGeometryStore(AtomicFileRouteGeometryGateway(app))
     private val geometryCommands = RouteGeometryCommandQueue(geometryStore)
-    val recents = MutableStateFlow(if (Prefs.recentPlacesOn(app)) RecentPlaces.fromJson(Prefs.recentPlaces(app)) else emptyList())
+    internal val history = DestinationHistory(
+        scope, Prefs.recentPlacesOn(app), RecentPlaces.fromJson(Prefs.recentPlaces(app)),
+    ) { enabled, places ->
+        withContext(Dispatchers.IO) {
+            try {
+                Prefs.storeRecentPlaces(app, enabled, RecentPlaces.toJson(places))
+            } catch (_: RuntimeException) {
+                false
+            }
+        }
+    }
     val nav = NavigationController(
         app::getString, scope, tracking.location.state, voice,
         repo = RouteRepository(miles = { Units.miles }, language = { guidanceLanguageTag }),
         initialOptions = Prefs.routeOptions(app),
         onOptionsChanged = { Prefs.setRouteOptions(app, it) },
-        knownPlaces = { tracking.places.value.map { it.place } + recents.value },
-        onPlaceChosen = { place ->
-            if (Prefs.recentPlacesOn(app)) {
-                recents.value = RecentPlaces.put(recents.value, place)
-                Prefs.setRecentPlaces(app, RecentPlaces.toJson(recents.value))
-            }
-        },
+        knownPlaces = { tracking.places.value.map { it.place } + history.places.value },
+        onPlaceChosen = history::choose,
         beforeStart = { tracking.requestStart(screens.isNotEmpty()) },
         miles = { Units.miles },
         locale = { Locale.forLanguageTag(guidanceLanguageTag) },

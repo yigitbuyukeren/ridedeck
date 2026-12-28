@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -48,8 +49,6 @@ import com.ridedeck.app.data.CallPhase
 import com.ridedeck.app.data.SosReason
 import com.ridedeck.app.service.OverlayService
 import com.ridedeck.app.util.Prefs
-import com.ridedeck.app.util.openMusicApp
-import com.ridedeck.app.util.openNavigation
 import com.ridedeck.app.data.SosPhase
 import com.ridedeck.app.util.hasPermission
 import com.ridedeck.app.util.openOverlaySettings
@@ -64,8 +63,9 @@ fun DashboardScreen(vm: DashboardViewModel) {
         if (!accepted) Toast.makeText(context, R.string.call_control_failed, Toast.LENGTH_SHORT).show()
         return accepted
     }
-    val startNavigation = rememberRideStart(vm.rideTracking, vm::startNavigation)
-    val continueNavigation = rememberRideStart(vm.rideTracking, vm.nav::continueToFinal)
+    val lockedNow = { vm.gps.value.inputLocked }
+    val startNavigation = rememberRideStart(vm.rideTracking, startTracking = false, isLocked = lockedNow, onStarted = vm::startNavigation)
+    val continueNavigation = rememberRideStart(vm.rideTracking, startTracking = false, isLocked = lockedNow, onStarted = vm.nav::continueToFinal)
     val rideState by vm.rideTracking.session.state.collectAsStateWithLifecycle()
     val tripsRequested by vm.openTrips.collectAsStateWithLifecycle()
     LaunchedEffect(rideState.failure) {
@@ -84,6 +84,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
     val cfg = com.ridedeck.app.data.VehicleProfile.AUTO.config
     val speedLimitOn by vm.speedLimitEnabled.collectAsStateWithLifecycle()
     val speedLimit by vm.speedLimit.limit.collectAsStateWithLifecycle()
+    val recording by vm.trips.recording.collectAsStateWithLifecycle()
     val recordTrips by vm.recordTrips.collectAsStateWithLifecycle()
     var showTrips by remember { mutableStateOf(false) }
     LaunchedEffect(tripsRequested) {
@@ -98,7 +99,11 @@ fun DashboardScreen(vm: DashboardViewModel) {
     var showNowPlaying by remember { mutableStateOf(false) }
     var showPhone by remember { mutableStateOf(false) }
     val dashSlots by vm.dashSlots.collectAsStateWithLifecycle()
-    var recentsOn by remember { mutableStateOf(Prefs.recentPlacesOn(context)) }
+    val recentsOn by vm.recentsOn.collectAsStateWithLifecycle()
+    val recentsWriteFailed by vm.recentsWriteFailed.collectAsStateWithLifecycle()
+    LaunchedEffect(recentsWriteFailed) {
+        if (recentsWriteFailed) Toast.makeText(context, R.string.recents_write_failure, Toast.LENGTH_LONG).show()
+    }
     var hapticsOn by remember { mutableStateOf(Prefs.hapticsEnabled(context)) }
     val recentPlaces by vm.recents.collectAsStateWithLifecycle()
     val voiceSpeechRate by vm.voiceSpeechRate.collectAsStateWithLifecycle()
@@ -154,7 +159,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
     // Android stops showing the rationale after "don't ask again"; from then on the only useful action
     // is the app's own system page. The decision is pure so it can be tested without a device dialog.
     var locationAsked by remember { mutableStateOf(false) }
-    val openLocationSettings = {
+    val openAppSettings = {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -167,16 +172,27 @@ fun DashboardScreen(vm: DashboardViewModel) {
         granted = locationGranted(context),
         settingsOnly = coarseLocationOnly,
     )
+    // Read the live lock at dispatch too: a previous screen can still receive a tap during its exit animation.
+    fun setupWhileParked(action: () -> Unit) {
+        if (lockedNow()) Toast.makeText(context, R.string.panel_park_setup, Toast.LENGTH_SHORT).show()
+        else action()
+    }
+    val requestMedia: () -> Unit = {
+        setupWhileParked {
+            runCatching { context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+                .onFailure { Toast.makeText(context, R.string.readiness_settings_unavailable, Toast.LENGTH_SHORT).show() }
+        }
+    }
     val requestLocation: () -> Unit = {
-        when (locationAction) {
-            PermissionRequestAction.OPEN_APP_SETTINGS -> openLocationSettings()
+        setupWhileParked { when (locationAction) {
+            PermissionRequestAction.OPEN_APP_SETTINGS -> openAppSettings()
             PermissionRequestAction.REQUEST -> {
                 markPermissionAsked(context, "location")
                 locationAsked = true
                 permissionLauncher.launch(locationPermissions())
             }
             PermissionRequestAction.NONE -> Unit
-        }
+        } }
     }
     val phonebookLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         vm.phone.refresh()
@@ -213,7 +229,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
             },
             SettingItem(resources.getString(R.string.perm_phone), resources.getString(R.string.perm_phone_desc), phoneGranted(context), actionLabel(phoneAction, R.string.action_allow)) {
                 if (phoneAction == PermissionRequestAction.OPEN_APP_SETTINGS) {
-                    openLocationSettings()
+                    openAppSettings()
                 } else {
                     markPermissionAsked(context, "phone")
                     permissionLauncher.launch(phonePermissions())
@@ -222,25 +238,24 @@ fun DashboardScreen(vm: DashboardViewModel) {
             SettingItem(resources.getString(R.string.perm_dialer), resources.getString(R.string.perm_dialer_desc), isDefaultDialer(context), resources.getString(R.string.action_set)) {
                 dialerLauncher.launch(defaultDialerIntent(context))
             },
-            SettingItem(resources.getString(R.string.perm_notif), resources.getString(R.string.perm_notif_desc), notificationAccessGranted(context), resources.getString(R.string.action_open)) {
-                context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-            },
+            SettingItem(resources.getString(R.string.perm_notif), resources.getString(R.string.perm_notif_desc),
+                notificationAccessGranted(context), resources.getString(R.string.action_open), onClick = requestMedia),
             SettingItem(resources.getString(R.string.perm_overlay), resources.getString(R.string.perm_overlay_desc), overlayGranted(context), resources.getString(R.string.action_open)) { context.openOverlaySettings() },
             SettingItem(resources.getString(R.string.perm_battery), resources.getString(R.string.perm_battery_desc), ignoresBatteryOptimization(context), resources.getString(R.string.action_open)) {
                 context.openSettingsAction(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             },
             SettingItem(resources.getString(R.string.perm_sms), resources.getString(R.string.perm_sms_desc), context.hasPermission(Manifest.permission.SEND_SMS), actionLabel(smsAction, R.string.action_allow)) {
                 if (smsAction == PermissionRequestAction.OPEN_APP_SETTINGS) {
-                    openLocationSettings()
+                    openAppSettings()
                 } else {
                     markPermissionAsked(context, "sms")
                     smsLauncher.launch(Manifest.permission.SEND_SMS)
                 }
             },
-        )
+        ).map { item -> item.copy(onClick = { setupWhileParked(item.onClick) }) }
     }
 
-    // First launch asks for location only: the speedometer needs it, nothing else does. Phone, music
+    // First launch asks for the location used by the speedometer and navigation. Phone, music
     // and SOS ask for their own permissions where they are switched on. If Android only allows
     // approximate location or the user denied it, the action goes straight to the app's system page.
     val introRow = remember(resume, locationAsked, locationAction, resources) {
@@ -264,6 +279,13 @@ fun DashboardScreen(vm: DashboardViewModel) {
 
     // Settings are a place to read and tap: locked while driving (with a live fix), as the keypad and the map search are.
     val settingsLocked = gps.inputLocked
+    val needsMediaSetup = !mediaState.hasAccess
+    LaunchedEffect(settingsLocked, needsMediaSetup) {
+        if (settingsLocked) {
+            if (needsMediaSetup) showNowPlaying = false
+            showPermIntro = false
+        }
+    }
     val tellSettingsLocked = { android.widget.Toast.makeText(context, R.string.settings_locked, android.widget.Toast.LENGTH_SHORT).show() }
     LaunchedEffect(settingsLocked) {
         if (settingsLocked && (showSettings || readinessUi.open)) {
@@ -302,8 +324,18 @@ fun DashboardScreen(vm: DashboardViewModel) {
             val dock: @Composable () -> Unit = {
                 Dock(
                     battery = battery,
+                    driving = settingsLocked,
                     onNavigation = { showMap = !showMap; showNowPlaying = false; showPhone = false; showSettings = false },
-                    onMusic = { showNowPlaying = !showNowPlaying; showMap = false; showPhone = false; showSettings = false },
+                    onMusic = {
+                        if (needsMediaSetup && vm.gps.value.inputLocked) {
+                            Toast.makeText(context, R.string.panel_park_setup, Toast.LENGTH_SHORT).show()
+                        } else {
+                            showNowPlaying = !showNowPlaying
+                            showMap = false
+                            showPhone = false
+                            showSettings = false
+                        }
+                    },
                     onPhone = { vm.dialRequest.value = null; showPhone = !showPhone; showMap = false; showNowPlaying = false; showSettings = false },
                     onSettings = {
                         if (settingsLocked) tellSettingsLocked()
@@ -326,12 +358,13 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         hasAccess = phonebookGranted(context),
                         keypadLocked = gps.inputLocked,
                         initialNumber = dialRequest,
-                        onGrantAccess = { phonebookLauncher.launch(phonebookPermissions()) },
+                        onGrantAccess = { setupWhileParked { phonebookLauncher.launch(phonebookPermissions()) } },
+                        onOpenSettings = { setupWhileParked(openAppSettings) },
                         dialerHint = !isDefaultDialer(context),
-                        onSetDialer = { dialerLauncher.launch(defaultDialerIntent(context)) },
+                        onSetDialer = { setupWhileParked { dialerLauncher.launch(defaultDialerIntent(context)) } },
                         // Once, offer to make RideDeck the phone app; otherwise the phone's own call screen fights with ours.
                         onDial = { number, name ->
-                            if (!isDefaultDialer(context) && !Prefs.dialerPrompted(context)) {
+                            if (!vm.gps.value.inputLocked && !isDefaultDialer(context) && !Prefs.dialerPrompted(context)) {
                                 Prefs.setDialerPrompted(context)
                                 pendingDial = number to name
                                 dialerLauncher.launch(defaultDialerIntent(context))
@@ -343,7 +376,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                     NowPlayingScreen(
                         state = mediaState,
                         media = vm.media,
-                        onGrantAccess = { context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+                        onGrantAccess = requestMedia,
                         modifier = m,
                     )
                 } else if (target == DeckScreen.MAP) {
@@ -365,6 +398,8 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         modifier = m,
                         recents = recentPlaces,
                         onClearRecents = vm::clearRecents,
+                        onUndoClearRecents = vm::undoClearRecents,
+                        onGrantLocation = requestLocation,
                         // Explicit cached-trip retry; no auto route/start. Null would keep the notice text-only.
                         onRetryCachedNetwork = { vm.retryCachedRouteRestore() },
                         detourUi = detourUi,
@@ -373,24 +408,43 @@ fun DashboardScreen(vm: DashboardViewModel) {
                     )
                 } else Column(modifier = m) {
                     val speedCard: @Composable (Modifier) -> Unit = { mod ->
-                        SpeedCard(gps, speedLimit, locationGranted = locationGranted(context), onGrantLocation = requestLocation, maxKmh = cfg.gaugeMaxKmh, speedProvider = vm::displaySpeedKmh, lowPower = lowPower, onSos = if (sosButton) ({ vm.sos.trigger(SosReason.MANUAL) }) else null, modifier = mod, onClick = { showTrips = true })
+                        SpeedCard(
+                            gps, speedLimit, locationGranted = locationGranted(context),
+                            onGrantLocation = requestLocation, maxKmh = cfg.gaugeMaxKmh,
+                            speedProvider = vm::displaySpeedKmh, lowPower = lowPower,
+                            onSos = if (sosButton) ({ vm.sos.trigger(SosReason.MANUAL) }) else null,
+                            modifier = mod, onClick = { showTrips = true },
+                            tracking = rideState.running, recording = recording, recordTrips = recordTrips,
+                            permissionLabel = introRow.actionLabel,
+                        )
                     }
                     val navCard: @Composable (Modifier) -> Unit = { mod ->
                         NavCard(
                             navUi, places, weather.takeIf { weatherOn },
                             me = locationState, isDay = isDay, lowPower = lowPower,
                             onOpenMap = { showMap = true },
-                            onGoTo = { vm.nav.selectPlace(it); showMap = true },
+                            onGoTo = { place -> setupWhileParked {
+                                if (!vm.nav.ui.value.navigating) vm.nav.selectPlace(place)
+                                showMap = true
+                            } },
+                            driving = settingsLocked,
+                            onEndRoute = vm.nav::stopNavigation,
                             modifier = mod)
                     }
                     val mediaCard: @Composable (Modifier) -> Unit = { mod ->
-                        MediaCard(
-                            state = mediaState,
-                            media = vm.media,
-                            onGrantAccess = { context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
-                            onOpenNowPlaying = { showNowPlaying = true },
-                            modifier = mod,
-                        )
+                        if (needsMediaSetup) {
+                            MusicSetupRow(mod, onClick = requestMedia)
+                        } else if (navUi.navigating && mediaState.hasSession) {
+                            PlaybackStrip(mediaState, vm.media, { showNowPlaying = true }, mod)
+                        } else {
+                            MediaCard(
+                                state = mediaState,
+                                media = vm.media,
+                                onGrantAccess = requestMedia,
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                modifier = mod,
+                            )
+                        }
                     }
                     val appsCard: @Composable (Modifier) -> Unit = { mod ->
                         AppsCard(
@@ -411,18 +465,24 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             DashCard.NONE -> {}
                         }
                     }
-                    val shownSlots = dashSlots.filter { it != DashCard.NONE }
+                    val slots = dashboardCards(dashSlots, settingsLocked, navUi.navigating,
+                        mediaState.hasAccess, mediaState.hasSession)
                     Row(
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         speedCard(Modifier.weight(1f).fillMaxSize())
-                        if (shownSlots.isNotEmpty()) {
+                        if (slots.isNotEmpty()) {
                             Column(
-                                modifier = Modifier.weight(1.15f).fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.weight(if (navUi.navigating) 1.85f else 1.5f).fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                shownSlots.forEach { card -> slotCard(card, Modifier.weight(1f).fillMaxSize()) }
+                                slots.forEach { card ->
+                                    val compact = card == DashCard.MEDIA && slots.size > 1 &&
+                                        (needsMediaSetup || navUi.navigating && mediaState.hasSession)
+                                    slotCard(card, if (compact) Modifier.fillMaxWidth().height(84.dp)
+                                        else Modifier.weight(1f).fillMaxSize())
+                                }
                             }
                         }
                     }
@@ -430,8 +490,9 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 }
             }
             val shownMessage = message?.takeIf { it.id != dismissedMessageId && callState.phase == CallPhase.IDLE }
-            // Not over the map: there the top left holds the route or manoeuvre card, and rain, ice and heat are also spoken.
-            val alert: (@Composable (Modifier) -> Unit)? = if (!showSettings && !showMap && !showPhone && callState.phase == CallPhase.IDLE && shownMessage == null) {
+            // Neither full map nor dashboard guidance should lose its next turn behind a banner.
+            val mapVisible = showMap || (navUi.navigating && !showPhone && !showNowPlaying)
+            val alert: (@Composable (Modifier) -> Unit)? = if (!showSettings && !mapVisible && !showPhone && callState.phase == CallPhase.IDLE && shownMessage == null) {
                 val w = weather
                 val rainIn = w?.rainInMin
                 when {
@@ -463,15 +524,15 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 }
             } else null
 
-            Row(modifier = Modifier.fillMaxSize().padding(end = 16.dp, top = 8.dp, bottom = 12.dp)) {
+            Row(modifier = Modifier.fillMaxSize().padding(end = 12.dp, top = 6.dp, bottom = 10.dp)) {
                 dock()
-                content(Modifier.weight(1f).fillMaxSize())
+                content(Modifier.weight(1f).fillMaxSize().padding(start = 8.dp, top = 8.dp, bottom = 8.dp))
             }
             alert?.invoke(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
 
             // While guidance is on screen the banner would sit on the manoeuvre card. The message stays
             // queued and voice read-aloud is unaffected; the open map must keep the turn visible.
-            if (shownMessage != null && messageBannerVisible(showSettings, showMap, navUi.navigating)) {
+            if (shownMessage != null && messageBannerVisible(showSettings, mapVisible, navUi.navigating)) {
                 MessageBanner(
                     message = shownMessage,
                     onRead = { vm.speakMessage(shownMessage) },
@@ -514,6 +575,20 @@ fun DashboardScreen(vm: DashboardViewModel) {
                                 })
                             },
                             {
+                                ParkingCard(
+                                    location = locationState,
+                                    routeInProgress = navUi.navigating || navUi.finalDestination != null,
+                                    isLocked = lockedNow,
+                                    onRoute = { place -> setupWhileParked {
+                                        if (!vm.nav.ui.value.navigating && vm.nav.ui.value.finalDestination == null) {
+                                            vm.nav.selectPlace(place, addToRecents = false)
+                                            showSettings = false
+                                            showMap = true
+                                        }
+                                    } },
+                                )
+                            },
+                            {
                                 ChoiceRow(
                                     stringResource(R.string.units_title), stringResource(R.string.units_desc),
                                     listOf(
@@ -525,7 +600,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             {
                                 ToggleRow(
                                     ToggleItem(stringResource(R.string.recents_title), stringResource(R.string.recents_desc), recentsOn) {
-                                        recentsOn = it; vm.setRecentsOn(it)
+                                        vm.setRecentsOn(it)
                                     },
                                 )
                             },
@@ -623,7 +698,9 @@ fun DashboardScreen(vm: DashboardViewModel) {
             }
 
             AnimatedVisibility(visible = showTrips, enter = overlayEnter, exit = overlayExit) {
-                TripsScreen(trips = vm.trips, tracking = vm.rideTracking, onClose = { showTrips = false })
+                TripsScreen(trips = vm.trips, tracking = vm.rideTracking,
+                    inputLocked = settingsLocked, isLocked = lockedNow, onClose = { showTrips = false },
+                    onSos = if (sosButton) ({ vm.sos.trigger(SosReason.MANUAL) }) else null)
             }
 
 
@@ -659,7 +736,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 refreshKey = resume,
                 onClose = { readinessUi = readinessUi.dismiss() },
                 onAction = { action ->
-                    if (!readinessUi.allowsSettingsAction(settingsLocked)) {
+                    if (!readinessUi.allowsSettingsAction(lockedNow())) {
                         tellSettingsLocked()
                     } else if (!openReadinessAction(context, action)) {
                         android.widget.Toast.makeText(context, R.string.readiness_settings_unavailable, android.widget.Toast.LENGTH_SHORT).show()

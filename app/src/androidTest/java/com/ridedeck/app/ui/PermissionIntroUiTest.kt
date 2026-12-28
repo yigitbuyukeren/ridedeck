@@ -42,6 +42,7 @@ class PermissionIntroUiTest {
 
         val subtitle = context.getString(R.string.perm_intro_sub)
         compose.onNodeWithText(subtitle).assertExists()
+        compose.onNodeWithText(context.getString(R.string.perm_intro_location_why)).assertExists()
         compose.onNodeWithText(context.getString(R.string.perm_location_precise)).assertExists()
         assertFalse(subtitle.contains("her şey güvenli", ignoreCase = true))
         assertFalse(subtitle.contains("all safe", ignoreCase = true))

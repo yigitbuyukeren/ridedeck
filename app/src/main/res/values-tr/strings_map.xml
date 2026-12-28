@@ -1,0 +1,12 @@
+<resources>
+    <string name="map_edit_parked">Aramak veya rotayı değiştirmek için park et.</string>
+    <string name="map_confirm_point">Bu noktayla ne yapmak istiyorsun?</string>
+    <string name="map_replace_destination">Hedefi değiştir</string>
+    <string name="map_search_again">Yeni sonuçları görmek için Ara’ya dokun.</string>
+    <string name="map_location_permission">GPS için kesin konum izni ver.</string>
+    <string name="map_location_disabled">GPS kapalı. Ayarlardan konumu aç.</string>
+    <string name="map_location_waiting">GPS sinyali bekleniyor. Açık alanda tekrar dene.</string>
+    <string name="map_location_settings">Konum ayarları</string>
+    <string name="map_station_distance">Kuş uçuşu mesafe</string>
+    <string name="map_detour_hint">Ek süre ve mesafeyi hesaplamak için bir istasyon seç.</string>
+</resources>

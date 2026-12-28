@@ -185,6 +185,7 @@ fun SettingsScreen(
     initialCategory: SettingsCategory = SettingsCategory.GENERAL,
 ) {
     val palette = LocalDeckPalette.current
+    var allSections by rememberSaveable { mutableStateOf(false) }
     var selectedOrdinal by rememberSaveable { mutableStateOf(initialCategory.ordinal) }
     val current = SettingsCategory.entries.firstOrNull { it.ordinal == selectedOrdinal } ?: SettingsCategory.GENERAL
     val page = pages.firstOrNull { it.category == current } ?: pages.firstOrNull()
@@ -204,20 +205,47 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    stringResource(R.string.settings_title),
+                    stringResource(if (allSections) R.string.panel_settings_all else current.label),
                     fontSize = if (isNarrowScreen()) 24.sp else 30.sp,
                     fontWeight = FontWeight.Bold, color = palette.text, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 12.dp),
                 )
+                if (!allSections) {
+                    PillButton(stringResource(R.string.panel_settings_all), palette.cardHigh, { allSections = true },
+                        Modifier.padding(end = 10.dp), textColor = palette.text, minHeight = 64.dp,
+                        horizontalPadding = 14.dp, fontSize = cappedSp(16f))
+                }
                 Box(
-                    modifier = Modifier.size(72.dp).clip(CircleShape).background(DeckColors.CardHigh)
+                    modifier = Modifier.size(72.dp).clip(CircleShape).background(palette.cardHigh)
                         .hapticClickable(onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.Close, stringResource(R.string.sos_action_close), tint = palette.text, modifier = Modifier.size(32.dp)) }
             }
 
-            // The rail is the only navigation; one line of 64 dp targets, scrollable on any width.
+            if (allSections) {
+                val isCompact = isNarrowScreen()
+                androidx.activity.compose.BackHandler(enabled = !LocalSosActive.current) { allSections = false }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    items(SettingsCategory.entries.chunked(if (isCompact) 1 else 2)) { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { category ->
+                                val active = category == current
+                                PillButton(stringResource(category.label),
+                                    if (active) DeckColors.RouteBlue else palette.cardHigh,
+                                    {
+                                        selectedOrdinal = category.ordinal
+                                        allSections = false
+                                        scope.launch { listState.scrollToItem(0) }
+                                    }, Modifier.weight(1f), minHeight = 72.dp, fontSize = cappedSp(17f),
+                                    textColor = if (active) Color.White else palette.text)
+                            }
+                        }
+                    }
+                }
+                return@Column
+            }
+            // Keep the one-tap rail for nearby sections and offer the complete list above.
             SettingsCategoryRail(
                 selected = current,
                 onSelect = { category ->
@@ -289,7 +317,7 @@ internal fun SettingsCategoryRail(
                 Row(
                     modifier = Modifier.height(64.dp).widthIn(max = tabMaxWidth)
                         .clip(RoundedCornerShape(32.dp))
-                        .background(if (active) DeckColors.Blue else palette.cardHigh)
+                        .background(if (active) DeckColors.RouteBlue else palette.cardHigh)
                         .semantics { this.selected = active }
                         .testTag("settings-tab-${category.name.lowercase()}")
                         .hapticClickable(role = Role.Tab, haptic = RideHaptic.Select) { onSelect(category) }

@@ -289,7 +289,9 @@ internal fun ReadinessContent(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(readiness.items, key = { it.kind.name }) { item ->
+                // Without precise permission the GPS row would offer the same settings action twice.
+                items(readiness.items.filterNot { it.detail == ReadinessDetail.GPS_PERMISSION_MISSING },
+                    key = { it.kind.name }) { item ->
                     ReadinessRow(item, onAction)
                 }
             }

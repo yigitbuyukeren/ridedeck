@@ -32,8 +32,9 @@ class TripRideStopConfirmUiTest {
         var dismissed = 0
         render(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
 
-        compose.onNodeWithText(context.getString(R.string.data_ride_stop_confirm_title)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.data_ride_stop_confirm_body)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.trips_stop_gps_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.trips_stop_gps_body)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.data_ride_stop_confirm_body)).assertDoesNotExist()
         compose.onNodeWithTag("ride-stop-cancel").performClick()
 
         compose.runOnIdle {

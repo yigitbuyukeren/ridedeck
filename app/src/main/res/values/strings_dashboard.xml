@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_music">Connect music</string>
+    <string name="panel_music_hint">Manage playback with notification access</string>
+    <string name="panel_park_setup">Finish setup when you are parked.</string>
+    <string name="panel_tracking">Tracking active</string>
+    <string name="panel_recording">Recording trip</string>
+    <string name="panel_tracking_only">Tracking · recording off</string>
+    <string name="panel_allow">Allow location</string>
+    <string name="panel_title">Where to?</string>
+    <string name="panel_search">Choose destination</string>
+    <string name="panel_no_route">No route selected</string>
+    <string name="panel_preview">View route</string>
+    <string name="panel_stop">End route</string>
+    <string name="panel_arrival">Arrival</string>
+    <string name="panel_left">Remaining</string>
+    <string name="panel_duration">Time</string>
+    <string name="panel_settings_all">All settings</string>
+    <string name="panel_sos_setup">Setup complete · delivery is not guaranteed</string>
+    <string name="park_title">Parking spot</string>
+    <string name="park_help">Save your current spot on this device only. The next save replaces it.</string>
+    <string name="park_save">Save spot</string>
+    <string name="park_update">Update spot</string>
+    <string name="park_remove">Forget spot</string>
+    <string name="park_need_gps">A current GPS location is required to save.</string>
+    <string name="park_distance">Straight line · %1$s</string>
+    <string name="park_saved">Saved on this device · %1$s</string>
+    <string name="park_open">Route to car</string>
+    <string name="park_readonly">Finish guidance before planning a route to the car.</string>
+    <string name="park_delete_question">Forget this parking spot?</string>
+    <string name="park_local_only">Only route planning sends the saved destination to the route service.</string>
+    <string name="park_nearby">You are near your saved spot.</string>
+    <string name="recents_write_failure">Could not save changes to recent destinations. Check device storage.</string>
+</resources>

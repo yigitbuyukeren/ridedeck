@@ -1,0 +1,12 @@
+<resources>
+    <string name="map_edit_parked">Park to search or change your route.</string>
+    <string name="map_confirm_point">What would you like to do with this point?</string>
+    <string name="map_replace_destination">Change destination</string>
+    <string name="map_search_again">Tap Search to see results for this text.</string>
+    <string name="map_location_permission">Allow precise location to use GPS.</string>
+    <string name="map_location_disabled">GPS is off. Turn on location in Settings.</string>
+    <string name="map_location_waiting">Waiting for a GPS signal. Try again with a clear view of the sky.</string>
+    <string name="map_location_settings">Location settings</string>
+    <string name="map_station_distance">Straight-line distance</string>
+    <string name="map_detour_hint">Select a station to estimate the extra time and distance.</string>
+</resources>

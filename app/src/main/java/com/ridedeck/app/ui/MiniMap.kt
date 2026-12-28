@@ -124,6 +124,7 @@ fun MiniMap(
                 mv.getMapAsync { m ->
                     // A glance, not a control: taps and drags go to the card, which opens the full map.
                     m.uiSettings.setAllGesturesEnabled(false)
+                    m.uiSettings.isCompassEnabled = false
                     // MapLibre's own logo and (i) button look out of place on a dark card; the required credit is drawn by the card instead.
                     m.uiSettings.isLogoEnabled = false
                     m.uiSettings.isAttributionEnabled = false

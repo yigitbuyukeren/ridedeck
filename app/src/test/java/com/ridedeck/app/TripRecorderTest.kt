@@ -24,6 +24,7 @@ private class MemoryTrips : TripStorage {
         samples.getValue(tripId).add(p)
     }
     override fun finishTrip(tripId: Long, endedAt: Long, stats: TripStats) {
+        if (failWrites) throw IOException("finish failed")
         rows[tripId] = rows.getValue(tripId).copy(endedAt = endedAt, stats = stats)
         samples.getValue(tripId).removeAll { it.t > endedAt }
     }
@@ -51,9 +52,9 @@ class TripRecorderTest {
         val recorder = TripRecorder(store, scope.backgroundScope, location, enabled, StandardTestDispatcher(scope.testScheduler))
     }
 
-    private fun TestScope.drive(ride: Ride, seconds: IntRange) {
+    private fun TestScope.drive(ride: Ride, seconds: IntRange, speedKmh: Int = 36, step: Double = 0.00009) {
         for (sec in seconds) {
-            ride.location.value = LocationState(fixAtMs = sec * 1000L, speedKmh = 36, lat = 0.0, lon = sec * 0.00009)
+            ride.location.value = LocationState(fixAtMs = sec * 1000L, speedKmh = speedKmh, lat = 0.0, lon = sec * step)
             runCurrent()
         }
     }
@@ -61,6 +62,83 @@ class TripRecorderTest {
     private fun finishedTrip(store: MemoryTrips, id: Long, startedAt: Long = 1_000L) {
         store.rows[id] = Trip(id, startedAt, startedAt + 60_000, TripStats(400.0, 60_000, 40))
         store.samples[id] = mutableListOf(TripPoint(startedAt, 0.0, 0.0, 20))
+    }
+
+    @Test fun gpsWhileDisabledStoresNothingAndOnlyThreeFreshReadingsAtEightStartRecording() = runTest {
+        val ride = Ride(this)
+        ride.enabled.value = false
+        runCurrent()
+        drive(ride, 1..75)
+        assertTrue(ride.store.rows.isEmpty())
+        assertTrue(ride.store.samples.isEmpty())
+        assertNull(ride.recorder.outcome.value)
+        ride.enabled.value = true
+        runCurrent()
+        drive(ride, 76..77, speedKmh = 8)
+        assertFalse(ride.recorder.recording.value)
+        drive(ride, 78..78, speedKmh = 7)
+        drive(ride, 79..80, speedKmh = 8)
+        assertFalse(ride.recorder.recording.value)
+        drive(ride, 81..81, speedKmh = 8)
+        assertEquals(81_000L, ride.store.points(1).single().t)
+    }
+
+    @Test fun discardReportsOnlyTheFailedMinimumsAfterDeletingThePoints() = runTest {
+        val ride = Ride(this)
+        runCurrent()
+        drive(ride, 1..63, speedKmh = 8, step = 0.00002)
+        assertTrue(ride.recorder.finishCurrent())
+        assertEquals(TripOutcome.Discarded.DISTANCE, ride.recorder.outcome.value)
+        drive(ride, 64..110)
+        assertTrue(ride.recorder.finishCurrent())
+        assertEquals(TripOutcome.Discarded.MOVING_TIME, ride.recorder.outcome.value)
+        drive(ride, 111..120)
+        assertTrue(ride.recorder.finishCurrent())
+        assertEquals(TripOutcome.Discarded.BOTH, ride.recorder.outcome.value)
+        assertTrue(ride.store.rows.isEmpty())
+        assertTrue(ride.store.samples.isEmpty())
+    }
+
+    @Test fun savedSummaryMatchesStoredTripAndExcludesTheFinalStop() = runTest {
+        val ride = Ride(this)
+        runCurrent()
+        drive(ride, 1..33)
+        drive(ride, 34..43, speedKmh = 0)
+        drive(ride, 44..73)
+        drive(ride, 74..76, speedKmh = 0)
+        assertTrue(ride.recorder.finishCurrent())
+        val saved = ride.store.trips().single()
+        assertEquals(70_000L, saved.durationMs)
+        assertEquals(60_000L, saved.stats.movingMs)
+        assertTrue(saved.stats.distanceM >= 300.0)
+        assertEquals(TripOutcome.Saved(saved), ride.recorder.outcome.value)
+        assertTrue(ride.recorder.delete(saved.id))
+        assertNull(ride.recorder.outcome.value)
+    }
+
+    @Test fun finishingFailureOrDiscardFailureNeverReportsSuccess() = runTest {
+        for (short in listOf(true, false)) {
+            val ride = Ride(this)
+            runCurrent()
+            drive(ride, if (short) 1..10 else 1..75)
+            ride.store.failDeletes = true
+            ride.store.failWrites = true
+            assertFalse(ride.recorder.finishCurrent())
+            assertTrue(ride.recorder.error.value)
+            assertNull(ride.recorder.outcome.value)
+            assertTrue(ride.store.points(1).isNotEmpty())
+        }
+    }
+
+    @Test fun aLaterStorageFailureClearsThePreviousSummary() = runTest {
+        val ride = Ride(this)
+        runCurrent()
+        drive(ride, 1..75)
+        assertTrue(ride.recorder.finishCurrent())
+        assertNotNull(ride.recorder.outcome.value)
+        ride.store.failDeletes = true
+        assertFalse(ride.recorder.deleteAllTrips())
+        assertNull(ride.recorder.outcome.value)
     }
 
     @Test fun disablingRecordingWithoutAnotherGpsFixClosesTheTripImmediately() = runTest {
@@ -71,6 +149,7 @@ class TripRecorderTest {
         ride.enabled.value = false
         runCurrent()
         assertFalse(ride.recorder.recording.value)
+        drive(ride, 76..100)
         assertEquals(1, ride.store.trips().size)
         assertEquals(73, ride.store.points(1).size)
     }
@@ -81,9 +160,11 @@ class TripRecorderTest {
         drive(ride, 1..75)
         drive(ride, 600..600)
         assertEquals(1, ride.store.trips().size)
+        assertNotNull(ride.recorder.outcome.value)
         assertFalse(ride.recorder.recording.value)
         drive(ride, 601..602)
         assertTrue(ride.recorder.recording.value)
+        assertNull(ride.recorder.outcome.value)
         assertEquals(602_000L, ride.store.points(2).single().t)
     }
 
@@ -126,6 +207,7 @@ class TripRecorderTest {
         runCurrent()
         assertEquals(75_000L, store.trips().single().endedAt)
         assertFalse(ride.recorder.recording.value)
+        assertNull(ride.recorder.outcome.value)
     }
 
     @Test fun duplicateAndReorderedFixesAreNotPersisted() = runTest {

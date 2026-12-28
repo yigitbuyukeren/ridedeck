@@ -19,7 +19,7 @@
     <string name="speed_limit_a11y">Speed limit %1$d</string>
     <string name="speed_over_label">OVER</string>
     <string name="speed_over_state">Over speed limit</string>
-    <string name="nav_empty_hint">Save Home or Work to jump straight in, or pick a spot on the map.</string>
+    <string name="nav_empty_hint">Search or pick a point on the map.</string>
     <string name="nav_pick_on_map">Pick on map</string>
     <string name="media_no_player">No compatible music app found</string>
     <string name="save_place_add_desc">Save place</string>
@@ -28,7 +28,7 @@
     <string name="delete_place_action">Remove</string>
     <string name="remove_stop_desc">Remove stop</string>
     <string name="recents_undo">Undo</string>
-    <string name="recents_cleared_undo">Recent searches cleared</string>
+    <string name="recents_cleared_undo">Recent destinations cleared</string>
     <string name="sos_remove_confirm_title">Remove emergency contact?</string>
     <string name="speed_trips_hint">Trips ›</string>
     <string name="speed_trips_action">Open trip history</string>

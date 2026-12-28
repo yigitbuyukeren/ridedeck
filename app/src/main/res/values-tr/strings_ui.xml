@@ -19,7 +19,7 @@
     <string name="speed_limit_a11y">Hız limiti %1$d</string>
     <string name="speed_over_label">AŞIM</string>
     <string name="speed_over_state">Limit üstü</string>
-    <string name="nav_empty_hint">Hızlı başlatmak için Ev veya İş kaydedin ya da haritadan bir nokta seçin.</string>
+    <string name="nav_empty_hint">Yer ara veya haritadan bir nokta seç.</string>
     <string name="nav_pick_on_map">Haritadan seç</string>
     <string name="media_no_player">Uyumlu müzik uygulaması bulunamadı</string>
     <string name="save_place_add_desc">Yeri kaydet</string>
@@ -28,7 +28,7 @@
     <string name="delete_place_action">Kaldır</string>
     <string name="remove_stop_desc">Durağı kaldır</string>
     <string name="recents_undo">Geri al</string>
-    <string name="recents_cleared_undo">Son aramalar temizlendi</string>
+    <string name="recents_cleared_undo">Son hedefler silindi</string>
     <string name="sos_remove_confirm_title">Acil durum kişisi kaldırılsın mı?</string>
     <string name="speed_trips_hint">Yolculuklar ›</string>
     <string name="speed_trips_action">Yolculuk geçmişini aç</string>

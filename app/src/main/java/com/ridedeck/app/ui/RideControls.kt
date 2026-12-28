@@ -14,26 +14,42 @@ import com.ridedeck.app.data.RideFailure
 import com.ridedeck.app.data.RideTracking
 import com.ridedeck.app.util.hasPermission
 
+/** Navigation requests tracking itself after route validation. Manual rides can start immediately. */
+internal fun afterRidePermissions(startTracking: Boolean, requestStart: () -> Boolean, onStarted: () -> Unit) {
+    if (!startTracking || requestStart()) onStarted()
+}
+
 /** Permissions belong to the visible UI; notification denial does not prohibit a location FGS. */
 @Composable
-internal fun rememberRideStart(tracking: RideTracking, onStarted: () -> Unit = {}): () -> Unit {
+internal fun rememberRideStart(
+    tracking: RideTracking,
+    startTracking: Boolean = true,
+    isLocked: () -> Boolean = { false },
+    onStarted: () -> Unit = {},
+): () -> Unit {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val afterStart = rememberUpdatedState(onStarted)
+    val locked = rememberUpdatedState(isLocked)
     val start = {
-        if (tracking.requestStart(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))) afterStart.value()
-        Unit
+        afterRidePermissions(
+            startTracking,
+            requestStart = { tracking.requestStart(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) },
+            onStarted = afterStart.value,
+        )
     }
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { start() }
     val notifyThenStart = {
-        if (Build.VERSION.SDK_INT >= 33 && !context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+        if (!locked.value() && Build.VERSION.SDK_INT >= 33 && !context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
             notification.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else start()
     }
     val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) notifyThenStart() else start()
+        if (context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) notifyThenStart()
+        else if (startTracking) start() // Report denied permission through the manual ride's prerequisite check.
     }
-    return {
+    return launch@{
+        if (locked.value()) return@launch
         if (!context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
             // On Android 12+ fine and coarse must be requested together.
             location.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))

@@ -1,7 +1,7 @@
 # RideDeck — Ayrıntılı özellikler ve teknik notlar
 
 > [!NOTE]
-> Bu belge güncel kodu (`main`) ve yayımlanan `0.7.1` / `versionCode 9` sürümünü anlatır. İndirme için [GitHub Releases](https://github.com/yigitbuyukeren/ridedeck/releases) ve [v0.7.1 sürüm notları](https://github.com/yigitbuyukeren/ridedeck/releases/tag/v0.7.1); saha/yayın kapıları için [RELEASE_READINESS.md](RELEASE_READINESS.md) esas alınır. Davranışın kesin kaynağı güncel koddur.
+> Bu belge `main` dalındaki güncel davranışı anlatır. Yenilenen panel henüz yayımlanmadı. [İndirilebilir son sürüm 0.8.0](https://github.com/yigitbuyukeren/ridedeck/releases/tag/v0.8.0) (`versionCode 10`). Saha ve yayın kontrolleri için [RELEASE_READINESS.md](RELEASE_READINESS.md) belgesine bakın.
 
 Bu sayfa; özellik davranışlarını, bilinen sınırlamaları, SOS/gizlilik açıklamalarını ve harita sağlayıcısı notlarını ayrıntılı olarak saklar. Mimari ve veri akışı için [ARCHITECTURE.md](ARCHITECTURE.md), güvenlik bildirimi için [SECURITY.md](../SECURITY.md).
 
@@ -25,7 +25,9 @@ Ayrıntılar için başlıklara dokun.
 <summary><b>Gösterge ve sürüş</b></summary>
 
 - GPS hız göstergesi, saat, pil ve telefon sıcaklığı; gündüz/gece teması (ortam ışığına göre otomatik). Gösterilen hız GPS gürültüsünü yumuşatır ve imkânsız sıçramaları bir kez tutar; sinyal kesilince son değer kısa süre kalır, sonra uydurma 0 yerine `--` ve "GPS sinyali kayıp" görünür. Kaza algılama, yolculuk kaydı ve limit uyarısı ham GPS hızını kullanır
-- Yolculuk kaydı: otomatik, geçmiş ekranı; hız kartından açılan geçmişte **Yolculuğu başlat / bitir**. Açıkça başlatılan takip overlay kapalıyken ve ekran kilitliyken de sürer; bildirimden bitirilebilir. Kayıt ayarı ve kısa sürüş eleme kuralları korunur.
+- Hız kartından **Yolculuk geçmişi** açılır. GPS takibi ekran kapalıyken de konum almayı sürdürür. **Yolculukları kaydet** kapalıysa GPS takibi geçmişe kayıt eklemez.
+- Kayıt açıkken en az 8 km/sa hızda art arda üç GPS ölçümü kaydı başlatır. Bir yolculuğun geçmişte kalması için en az 300 m yol ve 60 saniye hareket gerekir. Sonuç kartı toplam süreyi, hareket süresini ve mesafeyi ya da kaydın elenme nedenini gösterir. Geçmiş boşsa haftalık ve aylık toplamlar gizlenir.
+- **Ayarlar → Genel → Park yerim** güncel hassas GPS konumunu yalnız kullanıcı kaydedince saklar. Tek noktayı güncelleyebilir, silebilir veya park hâlinde **Araca rota** ile dönüş rotası isteyebilirsin. Bu işlem park yerini son hedeflere eklemez. Rota istediğinde koordinatlar rota hizmetine gider.
 - Yolculuk detayı: toplam süre ve GPS'ten türetilen hareket süresi ayrı gösterilir; silme onay ister; onaydan sonra tarihli başarı/başarısızlık sonucu gösterilir, başarısız silmede kayıt korunur. **Haritada göster** kayıtlı noktaları ancak dokunulduğunda yükler. Çizim en çok 2.000 noktaya örneklenebilir; GPS boşlukları çizgiyle birleştirilmez. Aynı zaman damgası ve konuma sahip yinelenen kayıtlar çizgiye eklenmez; sahte GPS boşluğu oluşturmaz. Çevrimiçi altlık stili yüklense de karolar eksik kalırsa uyarı gösterilir ve kayıtlı GPS izi görünür kalır. Çevrimiçi altlık yüklenmezse iz yerel bir arka planda gösterilir; bu çevrimdışı harita/rota hesabı değildir. Önbellek önizlemesinde kayıtlı bölgelerin sınır birleşimi parça parça denetlenir ve uyarı gösterilir; bu yalnızca metadata sınırıdır, karo varlığını kanıtlamaz. Eksik veya şüpheli veri güvenli biçimde bilinmiyor kalır; çevrimdışı rota hesabı yapılmaz.
 - Rota, benzinlik, hız limiti ve hava durumu servis depoları merkezi iptal edilebilir HTTP katmanını kullanır; istek iptali ağ çağrısını da kapatır ve yavaş yanıt diğer kullanıcı eylemlerini bekletmez. Harita motorunun karo istekleri bu katmanın dışındadır. Yerel gecikme testleri gerçek sağlayıcı/Android ağ davranışının saha kanıtı değildir.
 - **Sürüşe hazır mı?** paneli ilk izin ekranından isteğe bağlı olarak veya Ayarlar → Genel üzerinden açılır. Konum/GPS, ağ, harita, ses ve izin durumlarını nedenleriyle gösterir; sürüşü başlatmayı engellemez ve hareket hâlinde ayar erişimi mevcut kilide tabidir. İzin bilgileri ekrana her dönüşte (RESUMED) tazelenir; eksik SMS izni satırı yalnız uygulamanın izin ayarlarını açar, gerçek SMS göndermez. Bilinmeyen yerel karo deposu hazır sayılmaz; SOS yapılandırması mesaj teslimi veya güvenlik garantisi değildir.
@@ -43,12 +45,14 @@ Ayrıntılar için başlıklara dokun.
 - Anonslar üç kademe: mesafeli uzak uyarı ("800 metre sonra sağa dön"), tam talimat, dönüşte kısa "şimdi"; uzun yolda "2 km devam". Mesaj ve hava uyarıları dönüş talimatını kesmez, sonra okunur. Rota isteği sürüş yönünü taşır (U dönüşüyle başlamaz). İnternet yokken yeniden hesaplama başarısız olursa bir kez söylenir, eski rota izlenir. Varış: rota sonu, hedefte durma veya kapalı otoparkta GPS kaybıyla; varış saati gerçek hıza uyum sağlar. Görüşmede talimat yerine titreşim, görüşme bitince talimat okunur.
 - Rota seçenekleri: otoyolsuz ve ücretsiz yol, seçim hatırlanır
 - Kayıtlı yerler: Ev, İş ve favoriler; büyük karolarla tek dokunuşla rota, dashboard'da "Eve git"
-- Benzinlikler: yakınında veya rotanın üzerinde; navigasyon sırasında tek dokunuşla **ara durak** ekle, varınca "Yola devam"
+- Yakındaki benzinliklerde kuş uçuşu mesafe gösterilir. İstasyon seçince rota önizlemesinin üst bölümünde yol mesafesi, süre ve tahmini varış görünür. Yönlendirme sırasında durduğunda bir istasyonu ara durak yapabilir ve oraya varınca **Yola devam** ile asıl hedefine dönebilirsin.
 - Benzinlik için **Sapmayı hesapla** yalnız dururken, seçilen istasyon için yönlendirilmiş taban çizgisine göre yaklaşık (`≈`) ek süre/mesafe üretir; sabit bağlamda 25 m'ye kadar köken kayması yeniden kullanılır. Rehberliği kendiliğinden başlatmaz veya rotayı değiştirmez; hesaplanamazsa sahte değer göstermez
 - Yolun hız limiti ve aşınca sesli uyarı; 60 saniyeden eski ölçüm veya eski oturumdan geç gelen yanıt güncel limit gibi gösterilmez
-- Sürerken arama kutusu ve Ayarlar kilitlenir (sürüş kuralı: hareket halindeyken yazı girişi ve ayar değişikliği yok); hedefi kayıtlı yerlerden veya haritaya uzun basarak seç
+- Hareket hâlinde arama, hedef değiştirme, geçmiş yönetimi ve izin kurulumu kilitlenir. Yönlendirme sırasında durduğunda haritaya uzun basarak yeni hedefi onaylayabilir veya durak ekleyebilirsin. Yeni rota doğrulanana kadar mevcut yönlendirme sürer.
+- Rota yaşını ve başlangıç konumunu doğruladıktan sonra GPS takibi başlatılır. Eski veya uzaktaki rota için **Rotayı güncelle** seçeneği sunulur. Reddedilen başlangıç daha önce elle başlatılan takibi kapatmaz.
+- Arama metnini değiştirdiğinde önceki sonuçlar kalkar. **Ara** ile yeni sorgu gönderilir. **Geçmişi sil** son hedefleri hemen kaldırır. Haritadan ayrılmadan beş saniye içinde geri alabilirsin.
 - Yazım hatası toleransı: sonuç çıkmazsa düzeltilmiş yazımlar (Türkçe harfler, eksik veya yer değiştirmiş harf) en çok üç kez, saniyede en fazla bir istekle denenir; yine bulunamazsa "Bunu mu demek istedin?" önerisi gelir. Önerilen yer sormadan rotaya girmez. Seçtiğin son hedefler yalnızca telefonda tutulur (Ayarlar > Genel'den kapatılır, "Geçmişi sil" ile silinir)
-- Navigasyon sürerken ana ekranda canlı mini harita, sıradaki dönüş, kalan mesafe ve varış saati
+- Yönlendirmede ana ekran haritaya daha fazla alan ayırır. Dönüş kartı, varış saati ve kalan mesafenin yanında geniş ekranda süre ve rota bitirme düğmesi bulunur. Etkin müzik oturumu için kısa oynatma çubuğu kullanılabilir.
 - Süreç ölümü sonrası kalan rota geometrisi yalnız önizleme olarak geri gelir; **Başlat** taze ve hassas GPS rotanın ilk 50 m dilimindeyse açılır. Aksi hâlde **Rotayı güncelle** ile açıkça taze rota istenir; çevrimdışı rota hesaplama/yeniden hesaplama yapılmaz
 - Arama kutusu için uygulamanın kendi Türkçe klavyesi
 
@@ -58,7 +62,7 @@ Ayrıntılar için başlıklara dokun.
 <summary><b>Uygulamalar, kartlar ve ses</b></summary>
 
 - Dock'taki dişli düğmesi Ayarlar'ı açar; sürüş sırasında ayarlar kilitlenir.
-- Ayarlar altı bölüme ayrıldı: Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem. Üstteki bölüm şeridi yatay kayar; içerik tek sütunda, geniş ekranda ortalanmış ve en fazla 820 dp genişliğinde gösterilir. Genel'de birim seçimi iki düğmeyle yapılır, Harita'da konum işareti renkleri tek satırdadır, Ses'te yalnız konuşma hızı ayarlanır; yolculuk geçmişi ana ekran hız kartından açılır.
+- Ayarlar altı bölüme ayrıldı: Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem. **Tüm ayarlar** düğmesi altı bölümü birlikte gösterir. Üstteki bölüm şeridi yatay kayar, içerik tek sütunda, geniş ekranda ortalanmış ve en fazla 820 dp genişliğinde gösterilir. Genel'de birim seçimi iki düğmeyle yapılır, Harita'da konum işareti renkleri tek satırdadır, Ses'te yalnız konuşma hızı ayarlanır; yolculuk geçmişi ana ekran hız kartından açılır.
 - Ana ekran düzeni hız kartının yanında harita ve müzik kartıyla kurulur; kart seçimi Ayarlar'dan kaldırıldı, Görünüm'de yalnız gündüz/gece teması seçilir. Gün batımı kartı kaldırıldı. Yeni uygulama ekleme de kaldırılmıştır.
 - Rota kartında "Navigasyon uygulamasında aç" (Google Haritalar, Waze, Yandex Navi derin bağlantıları, yalnızca dururken); rota hâlâ RideDeck'te hesaplanır, canlı trafik isteyen bu uygulamalara geçer
 - Kilometre/mil seçimi (Ayarlar > Genel): hız, mesafe, hız limiti ve rota sesleri; kilometre veya mil düğmesine doğrudan dokunulur

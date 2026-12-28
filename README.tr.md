@@ -38,6 +38,14 @@ Yolculuk geçmişi ve kayıtlı yerler cihazda saklanır. Harita istekleri, aram
 > [!WARNING]
 > **SOS deneyseldir ve varsayılan olarak kapalıdır.** Olası bir kazadan sonra iptal edebileceğin geri sayım bittiğinde RideDeck, seçtiğin en fazla üç kişiye SMS göndermeyi dener. Konum varsa mesaja ekler. SMS izni ve çalışan bir SIM gerekir. Algılama ve mesaj teslimi gerçek sürüşte doğrulanmadı. Acil durum hizmetleri yerine SOS’a güvenme.
 
+## Geliştirme sürümündeki yenilikler
+
+Yenilenen panel ve aşağıdaki özellikler henüz [0.8.0 APK’sında](https://github.com/yigitbuyukeren/ridedeck/releases/tag/v0.8.0) yer almıyor.
+
+- Yönlendirme sırasında dönüş ve varış bilgileri geniş haritada görünür. Hedefi değiştirmek için dur, haritaya uzun bas ve seçimini onayla.
+- GPS takibi ve yolculuk kaydı ayrı gösterilir. Geçmiş ekranında kısa bir sürüşün neden kaydedilmediğini görebilirsin.
+- **Ayarlar → Genel → Park yerim** bölümünde tek bir konumu elle saklayabilir veya silebilirsin. **Araca rota** seçeneği konumu rota hizmetine gönderir.
+
 ## Kaynak koddan derleme
 
 JDK 17 ve [uygulamanın derleme ayarlarında](app/build.gradle.kts) belirtilen Android SDK Platform 37.2’yi kullan. SDK yolunu Android Studio’da tanımla veya `ANDROID_HOME` değişkenini ayarla. Gradle wrapper depoda hazır. Harita için API anahtarı gerekmez.

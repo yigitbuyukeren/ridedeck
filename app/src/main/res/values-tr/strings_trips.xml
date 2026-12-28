@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trips_gps_start">GPS takibini başlat</string>
+    <string name="trips_gps_stop">GPS takibini bitir</string>
+    <string name="trips_gps_idle">Başlattığında GPS takibi ekran kapalıyken de sürer.</string>
+    <string name="trips_gps_active">GPS takibi açık</string>
+    <string name="trips_gps_stopping">GPS takibi durduruluyor…</string>
+    <string name="trips_history_off">Yolculuk kaydı kapalı</string>
+    <string name="trips_history_on">Yolculuk kaydı açık</string>
+    <string name="trips_history_locked">Geçmişi görmek veya düzenlemek için aracı durdur.</string>
+    <string name="trips_history_enable">Tek başına GPS takibi yolculukları geçmişe eklemez. Kaydetmek için Ayarlar → Genel bölümünde “%1$s” seçeneğini aç.</string>
+    <plurals name="trips_history_start">
+        <item quantity="one">Uygulama ekrandayken veya GPS takibi açıkken art arda %1$d GPS ölçümünde hız %2$s veya üzerindeyse kayıt başlar.</item>
+        <item quantity="other">Uygulama ekrandayken veya GPS takibi açıkken art arda %1$d GPS ölçümünde hız %2$s veya üzerindeyse kayıt başlar.</item>
+    </plurals>
+    <plurals name="trips_history_minimum">
+        <item quantity="one">Yolculuğun kaydedilmesi için en az %1$s mesafe ve %2$d saniye hareket süresi gerekir.</item>
+        <item quantity="other">Yolculuğun kaydedilmesi için en az %1$s mesafe ve %2$d saniye hareket süresi gerekir.</item>
+    </plurals>
+    <string name="trips_stop_gps_title">GPS takibi bitirilsin mi?</string>
+    <string name="trips_stop_gps_body">Takip duracak. Yolculuk geçmişin bu cihazda kalacak.</string>
+    <string name="trips_last_saved">Son yolculuk kaydedildi</string>
+    <string name="trips_saved_stats">Toplam %1$s · Hareket %2$s · Mesafe %3$s</string>
+    <string name="trips_not_saved">Son yolculuk kaydedilmedi</string>
+    <string name="trips_short_distance">Mesafe %1$s sınırının altında kaldı.</string>
+    <plurals name="trips_short_moving">
+        <item quantity="one">Hareket süresi %1$d saniyeden kısaydı.</item>
+        <item quantity="other">Hareket süresi %1$d saniyeden kısaydı.</item>
+    </plurals>
+    <plurals name="trips_short_both">
+        <item quantity="one">Mesafe %1$s sınırının altında, hareket süresi %2$d saniyeden kısaydı.</item>
+        <item quantity="other">Mesafe %1$s sınırının altında, hareket süresi %2$d saniyeden kısaydı.</item>
+    </plurals>
+</resources>

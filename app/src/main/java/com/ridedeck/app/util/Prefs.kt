@@ -131,6 +131,15 @@ object Prefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("last_music_app", packageName).apply()
     }
 
+    fun parkingSpot(context: Context): String? =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("parking_spot", null)
+
+    fun setParkingSpot(context: Context, value: String?) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit {
+            if (value == null) remove("parking_spot") else putString("parking_spot", value)
+        }
+    }
+
     fun savedPlaces(context: Context): String? =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_PLACES, null)
 
@@ -142,9 +151,13 @@ object Prefs {
     fun recentPlaces(context: Context): String? =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_RECENT_PLACES, null)
 
-    fun setRecentPlaces(context: Context, json: String) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_RECENT_PLACES, json).apply()
-    }
+    /** The session serializes these writes on IO. Setting and contents must change atomically. */
+    @android.annotation.SuppressLint("ApplySharedPref") // Report a failed delete to the driver.
+    fun storeRecentPlaces(context: Context, enabled: Boolean, json: String): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_RECENT_PLACES_ON, enabled)
+            .putString(KEY_RECENT_PLACES, json)
+            .commit()
 
     fun offlineAreas(context: Context): String? =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("offline_areas", null)
@@ -163,10 +176,6 @@ object Prefs {
 
     fun recentPlacesOn(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_RECENT_PLACES_ON, true)
-
-    fun setRecentPlacesOn(context: Context, on: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_RECENT_PLACES_ON, on).apply()
-    }
 
     fun weatherEnabled(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_WEATHER, true)

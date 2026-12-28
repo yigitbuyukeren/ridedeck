@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +76,8 @@ data class NavUi(
      * [CachedRouteMapCoverage.BOUNDS_ONLY] never means the map is downloaded and ready.
      */
     val cachedPreviewMapCoverage: CachedRouteMapCoverage = CachedRouteMapCoverage.UNKNOWN,
+    /** Start was rejected because this online preview is stale or no longer starts near the driver. */
+    val canRefreshPreview: Boolean = false,
 )
 
 data class FuelUi(
@@ -210,7 +213,7 @@ class NavigationController(
 
     fun onQueryChange(query: String) {
         searchJob?.cancel()
-        _ui.update { it.copy(query = query, searching = false, error = null, suggestion = null, resultsFor = null) }
+        _ui.update { it.copy(query = query, results = emptyList(), searching = false, error = null, suggestion = null, resultsFor = null) }
     }
 
     private class SearchOutcome(val places: List<Place>, val resultsFor: String? = null, val suggestion: String? = null, val failed: Boolean = false)
@@ -247,11 +250,14 @@ class NavigationController(
         val query = _ui.value.query.trim()
         if (query.length < 2) return
         searchJob?.cancel()
-        _ui.update { it.copy(searching = true, results = emptyList(), error = null) }
+        _ui.update { it.copy(searching = true, results = emptyList(), error = null, suggestion = null, resultsFor = null) }
         searchJob = scope.launch {
             val outcome = resolve(query)
+            // A provider can return a result even after cancellation, including for an earlier identical query.
+            ensureActive()
             _ui.update {
                 when {
+                    it.query.trim() != query -> it
                     outcome.failed -> it.copy(searching = false, error = text(R.string.search_failed))
                     else -> it.copy(
                         results = outcome.places, searching = false, resultsFor = outcome.resultsFor, suggestion = outcome.suggestion,
@@ -266,26 +272,73 @@ class NavigationController(
     fun selectPoint(point: GeoPoint) {
         reverseJob?.cancel()
         reverseJob = null
-        selectPlace(Place(text(R.string.selected_place), "", point))
+        val selected = Place(text(R.string.selected_place), "", point)
+        selectPlace(selected)
         reverseJob = scope.launch {
             repo.reverse(point).onSuccess { named ->
+                ensureActive()
                 if (named == null) return@onSuccess
                 var stillChosen = false
-                _ui.update { if (it.destination?.point == point) { stillChosen = true; it.copy(destination = named, query = named.name) } else it }
+                _ui.update {
+                    if (it.destination != selected) return@update it
+                    stillChosen = true
+                    // An address may arrive while the driver is already searching for an intermediate stop.
+                    it.copy(destination = named, query = if (it.query == selected.name) named.name else it.query)
+                }
                 // Now that it has a name it is worth remembering.
                 if (stillChosen) onPlaceChosen(named)
             }
         }
     }
 
-    fun selectPlace(place: Place) {
+    fun selectPlace(place: Place, addToRecents: Boolean = true) {
         reverseJob?.cancel()
         reverseJob = null
         userRouteChoices++
         onUserRouteChoice(RouteChoiceReason.DESTINATION)
-        rememberChosen(place)
+        if (addToRecents) rememberChosen(place)
         val request = preparePlaceRoute(place) ?: return
         routeJob = scope.launch { calculatePlaceRoute(place, request.first, request.second) }
+    }
+
+    /** Confirmed replacement during guidance. Keep matching the old road until the new one is safe to follow. */
+    fun replaceDestination(place: Place) {
+        if (!_ui.value.navigating || shutDown) return
+        userRouteChoices++
+        val generation = invalidateRoute()
+        val from = here()
+        if (from == null) {
+            _ui.update { it.copy(rerouting = false, error = text(R.string.gps_waiting)) }
+            return
+        }
+        closeFuel()
+        searchJob?.cancel()
+        reverseJob?.cancel()
+        _ui.update { it.copy(rerouting = true, searching = false, error = null) }
+        routeJob = scope.launch {
+            val route = try {
+                routeResult(from, place.point)?.getOrNull()
+            } catch (cancelled: CancellationException) {
+                if (generation == routeGeneration) _ui.update { it.copy(rerouting = false) }
+                throw cancelled
+            }
+            if (generation != routeGeneration || !_ui.value.navigating) return@launch
+            if (route == null) {
+                _ui.update { it.copy(rerouting = false, error = text(R.string.route_failed)) }
+                return@launch
+            }
+            val check = currentStart(route)
+            if (check == null || check.block != RouteStartBlock.NONE) {
+                val error = if (check == null) R.string.gps_waiting else R.string.route_failed
+                _ui.update { it.copy(rerouting = false, error = text(error)) }
+                return@launch
+            }
+            onUserRouteChoice(RouteChoiceReason.DESTINATION)
+            rememberChosen(place)
+            markRouteComputed()
+            voice.stop()
+            begin(route, check.startIndex, replacement = place)
+        }
     }
 
     /**
@@ -323,6 +376,8 @@ class NavigationController(
         if (!preview.route.isUsable()) return false
         if (!RouteGeometrySnapshot.linkageValid(preview.destination, null, preview.remainingStops, preview.route)) return false
 
+        invalidateRoute()
+        searchJob?.cancel()
         stopCachedEligibility()
         if (_options.value != preview.options) _options.value = preview.options
         val blocked = !cachedStartEligible(preview.route)
@@ -360,6 +415,7 @@ class NavigationController(
                 cachedPreviewRefreshFailed = false,
                 cachedRouteNeedsNetwork = false,
                 cachedPreviewMapCoverage = coverage,
+                canRefreshPreview = false,
             )
         }
         watchCachedEligibility(preview.route)
@@ -400,10 +456,8 @@ class NavigationController(
             if (result == null || result.isFailure) {
                 _ui.update { it.copy(loading = false, cachedPreviewRefreshFailed = true, error = text(R.string.route_failed)) }
                 // The cached route stays on screen: resume the watchers that refresh stopped.
-                state.route?.let { shown ->
-                    watchCachedEligibility(shown)
-                    watchCachedCoverage(shown)
-                }
+                watchCachedEligibility(state.route)
+                watchCachedCoverage(state.route)
                 return@launch
             }
             val fresh = result.getOrThrow()
@@ -518,7 +572,8 @@ class NavigationController(
         voice.stop()
         _ui.update {
             it.copy(destination = place, finalDestination = null, stops = emptyList(), stopsPassed = 0, route = null, choices = emptyList(), query = place.name,
-                results = emptyList(), searching = false, loading = true, error = null,
+                results = emptyList(), searching = false, suggestion = null, resultsFor = null, loading = true, error = null,
+                canRefreshPreview = false,
                 navigating = false, rerouting = false, arrived = false, termination = NavigationTermination.NONE,
                 cachedRoute = false, cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false,
                 cachedRouteNeedsNetwork = false, cachedPreviewMapCoverage = CachedRouteMapCoverage.UNKNOWN)
@@ -659,7 +714,8 @@ class NavigationController(
                 lastNext = -1
             }
             markRouteComputed()
-            _ui.update { it.copy(route = route, loading = false, rerouting = false, progressIndex = 0, progressFraction = 0.0) }
+            _ui.update { it.copy(route = route, loading = false, rerouting = false, error = null, canRefreshPreview = false,
+                progressIndex = 0, progressFraction = 0.0) }
         }
     }
 
@@ -704,7 +760,7 @@ class NavigationController(
         if (dest == null || from == null || (state.route == null && !state.loading) || state.navigating) return
         // The stops stay part of the trip whatever the road preference; a fuel detour has no stops of its own.
         val ahead = if (state.finalDestination != null) emptyList() else state.stops.drop(state.stopsPassed)
-        _ui.update { it.copy(loading = true, route = null, error = null, stops = ahead, stopsPassed = 0) }
+        _ui.update { it.copy(loading = true, route = null, error = null, canRefreshPreview = false, stops = ahead, stopsPassed = 0) }
         val generation = invalidateRoute()
         routeJob = scope.launch {
             val result = routeResult(from, dest.point, options, stops = ahead)
@@ -719,54 +775,44 @@ class NavigationController(
         }
     }
 
+    private fun currentStart(route: Route): RouteStartCheck? {
+        val fix = location.value
+        if (!fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke())) return null
+        return RouteStartGuard.check(route, GeoPoint(fix.lat, fix.lon), fix.speedKmh / 3.6, fix.accuracyM)
+    }
+
     fun startNavigation() {
         userRouteChoices++
         if (_ui.value.navigating || _ui.value.loading || _ui.value.rerouting) return
         val route = _ui.value.route ?: return
         val cached = _ui.value.cachedPreview
-        val cachedStart = if (cached) {
-            val progress = cachedStartProgress(route) ?: run {
+        val startIndex = if (cached) {
+            cachedStartProgress(route) ?: run {
                 _ui.update { it.copy(cachedPreviewStartBlocked = true) }
                 return
             }
-            stopCachedEligibility()
-            _ui.update { it.copy(cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false) }
-            progress
-        } else 0
-        if (here() == null) {
-            _ui.update { it.copy(error = text(R.string.gps_waiting)) }
-            return
-        }
-        var startIndex = cachedStart
-        // A route computed long ago may no longer match the driver's current road; the cached-preview
-        // path keeps its own corridor check and its saved route is allowed to be old.
-        if (!cached) {
+        } else {
+            // Check every online route, including alternatives, against the current fix.
+            val check = currentStart(route) ?: run {
+                _ui.update { it.copy(error = text(R.string.gps_waiting)) }
+                return
+            }
             if (routeComputedAtMs > 0L && nowMs() - routeComputedAtMs > ROUTE_STALE_MS) {
-                _ui.update { it.copy(error = text(R.string.route_stale_error)) }
+                _ui.update { it.copy(error = text(R.string.route_stale_error), canRefreshPreview = true) }
                 return
             }
-            // Every non-cached route, including a chosen alternative, is checked against the
-            // current fix. An alternative is returned from the requested origin, not from wherever
-            // the driver may be minutes later.
-            val fix = location.value
-            val check = RouteStartGuard.check(
-                route,
-                GeoPoint(fix.lat, fix.lon),
-                fix.speedKmh / 3.6,
-                fix.accuracyM,
-            )
             if (check.block != RouteStartBlock.NONE) {
-                _ui.update { it.copy(error = text(R.string.route_start_far_error)) }
+                _ui.update { it.copy(error = text(R.string.route_start_far_error), canRefreshPreview = true) }
                 return
             }
-            startIndex = check.startIndex
+            check.startIndex
         }
         if (!beforeStart()) {
             _ui.update { it.copy(error = text(R.string.ride_start_error)) }
             return
         }
         onUserRouteChoice(RouteChoiceReason.START)
-        _ui.update { it.copy(choices = emptyList()) }
+        if (cached) stopCachedEligibility()
         begin(route, startIndex)
     }
 
@@ -782,16 +828,22 @@ class NavigationController(
         lastRemainingM = Double.MAX_VALUE
     }
 
-    private fun begin(route: Route, startIndex: Int) {
+    private fun begin(route: Route, startIndex: Int, replacement: Place? = null) {
         progressIndex = startIndex
         offRouteFixes = 0
+        nextRerouteAtMs = 0L
+        rerouteSpoken = false
         spoken.clear()
         lastMatchAtMs = 0L
         val next = route.maneuvers.indexOfFirst { it.beginIndex > startIndex }.takeIf { it >= 0 } ?: route.maneuvers.lastIndex
         val remaining = (route.distanceM - route.cumulative[startIndex]).coerceAtLeast(0.0)
         val remainingS = route.remainingTimeS(route.cumulative[startIndex]).toInt()
         _ui.update {
-            it.copy(navigating = true, arrived = false, maneuverIndex = next.coerceAtLeast(0),
+            // Publish the new destination, geometry and guidance together. No intermediate preview or stopped ride.
+            val trip = if (replacement == null) it else NavUi(query = replacement.name, destination = replacement, route = route)
+            trip.copy(navigating = true, arrived = false, maneuverIndex = next.coerceAtLeast(0),
+                error = null, canRefreshPreview = false, choices = emptyList(),
+                cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false,
                 progressIndex = startIndex, progressFraction = 0.0,
                 remainingM = remaining.toInt(), remainingS = remainingS,
                 termination = NavigationTermination.NONE)
@@ -809,6 +861,7 @@ class NavigationController(
         wrongWayFixes = 0
         wrongWayAnnounced = false
         visitedStops.clear()
+        if (replacement != null) return // Keep the active location subscription and arrival timer.
         trackJob?.cancel()
         trackJob = scope.launch {
             launch {
@@ -925,20 +978,29 @@ class NavigationController(
             return false
         }
         val route = result.getOrThrow()
-        progressIndex = 0
+        // The response may arrive after the driver has passed the proposed turn or lost GPS.
+        val check = currentStart(route)
+        if (check == null || check.block != RouteStartBlock.NONE) {
+            val reason = if (check == null) R.string.gps_waiting else R.string.route_failed
+            _ui.update { it.copy(rerouting = false, error = text(reason)) }
+            return false
+        }
+        progressIndex = check.startIndex
         resetArrivalProgress()
         offRouteFixes = 0
         spoken.clear()
         markRouteComputed()
         _ui.update {
-            it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false,
+            it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false, error = null,
                 stops = request.stopsAhead, stopsPassed = 0,
-                progressIndex = 0, progressFraction = 0.0,
-                maneuverIndex = 1.coerceAtMost(route.maneuvers.lastIndex),
-                remainingM = route.distanceM.toInt(), remainingS = route.durationS.toInt())
+                progressIndex = progressIndex, progressFraction = 0.0,
+                maneuverIndex = route.maneuvers.indexOfFirst { step -> step.beginIndex > progressIndex }
+                    .takeIf { index -> index >= 0 } ?: route.maneuvers.lastIndex,
+                remainingM = (route.distanceM - route.cumulative[progressIndex]).coerceAtLeast(0.0).toInt(),
+                remainingS = route.remainingTimeS(route.cumulative[progressIndex]).toInt())
         }
         lastNext = -1
-        route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
+        if (progressIndex == 0) route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
         return true
     }
 
@@ -1214,7 +1276,8 @@ class NavigationController(
                     visitedStops.clear()
                     markRouteComputed()
                     val wasDegraded = _ui.value.guidanceDegraded
-                    _ui.update { it.copy(route = route, stops = ahead, stopsPassed = 0, rerouting = false, guidanceDegraded = false, progressIndex = 0, progressFraction = 0.0) }
+                    _ui.update { it.copy(route = route, stops = ahead, stopsPassed = 0, rerouting = false, guidanceDegraded = false,
+                        error = null, progressIndex = 0, progressFraction = 0.0) }
                     // Back online: say once that the route is current again.
                     if (wasDegraded) voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
                 }
@@ -1280,6 +1343,22 @@ class NavigationController(
         }
     }
 
+    /** Recalculate a rejected online preview from a fresh fix. The driver still chooses when to start. */
+    fun refreshPreview(): Boolean {
+        val state = _ui.value
+        val dest = state.destination ?: return false
+        if (!state.canRefreshPreview || state.route == null || state.cachedPreview || state.navigating ||
+            state.loading || state.rerouting || state.arrived || state.finalDestination != null || shutDown
+        ) return false
+        val from = here() ?: run {
+            _ui.update { it.copy(error = text(R.string.gps_waiting)) }
+            return false
+        }
+        userRouteChoices++
+        refreshPreviewRoute(from, dest, state.stops.drop(state.stopsPassed), normalizeStops = true, explicit = true)
+        return true
+    }
+
     /** Preview/cached route: fetch the same trip in the new language, keeping the old one on failure. */
     private fun refreshPreviewLanguage(from: GeoPoint) {
         val state = _ui.value
@@ -1292,10 +1371,10 @@ class NavigationController(
         }
     }
 
-    private fun refreshPreviewRoute(from: GeoPoint, dest: Place, stops: List<Place>, normalizeStops: Boolean) {
+    private fun refreshPreviewRoute(from: GeoPoint, dest: Place, stops: List<Place>, normalizeStops: Boolean, explicit: Boolean = false) {
         stopCachedEligibility()
         val generation = invalidateRoute()
-        _ui.update { it.copy(loading = true) }
+        _ui.update { it.copy(loading = true, error = if (explicit) null else it.error) }
         routeJob = scope.launch {
             val result = try {
                 routeResult(from, dest.point, stops = stops)
@@ -1307,9 +1386,10 @@ class NavigationController(
             val route = result?.getOrNull()
             if (route == null) {
                 // Offline or the server is busy: the old route and its instructions stay usable.
-                _ui.update { it.copy(loading = false) }
+                _ui.update { it.copy(loading = false, error = if (explicit) text(R.string.route_failed) else it.error) }
                 return@launch
             }
+            if (explicit) onUserRouteChoice(RouteChoiceReason.DESTINATION)
             markRouteComputed()
             _ui.update {
                 it.copy(
@@ -1317,6 +1397,9 @@ class NavigationController(
                     choices = emptyList(),
                     loading = false,
                     error = null,
+                    canRefreshPreview = false,
+                    remainingM = route.distanceM.toInt(),
+                    remainingS = route.durationS.toInt(),
                     stops = if (normalizeStops) stops else it.stops,
                     stopsPassed = if (normalizeStops) 0 else it.stopsPassed,
                     progressIndex = 0,

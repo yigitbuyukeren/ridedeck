@@ -30,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.layout.height
+import com.ridedeck.app.data.DashCard
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -242,4 +245,68 @@ internal fun mediaTint(art: android.graphics.Bitmap?, palette: DeckPalette): Col
     val swatch = Palette.from(bmp).generate()
     val rgb = if (palette.isDay) swatch.getLightMutedColor(fallback.toArgb()) else swatch.getDarkMutedColor(fallback.toArgb())
     return Color(rgb)
+}
+
+/** While guiding, the full map area wins over unconfigured or idle dashboard slots. */
+internal fun dashboardCards(
+    configured: List<DashCard>,
+    moving: Boolean,
+    guiding: Boolean,
+    mediaAccess: Boolean,
+    mediaSession: Boolean,
+): List<DashCard> {
+    val showPlayback = mediaAccess && mediaSession && DashCard.MEDIA in configured
+    if (guiding) return if (showPlayback) listOf(DashCard.NAV, DashCard.MEDIA) else listOf(DashCard.NAV)
+    return configured.filter {
+        when (it) {
+            DashCard.NONE -> false
+            DashCard.APPS -> !moving
+            DashCard.MEDIA -> !moving || showPlayback
+            DashCard.NAV -> true
+        }
+    }
+}
+
+@Composable
+internal fun MusicSetupRow(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val palette = LocalDeckPalette.current
+    Row(modifier.card(22).pressClickable(pressedScale = 0.98f, onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(palette.cardHigh), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.MusicNote, null, tint = if (palette.isDay) DeckColors.RouteBlue else DeckColors.Cyan,
+                modifier = Modifier.size(28.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.panel_music), fontSize = cappedSp(18f), fontWeight = FontWeight.SemiBold,
+                color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.panel_music_hint), fontSize = cappedSp(14f), lineHeight = cappedSp(18f),
+                color = palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
+    }
+}
+
+@Composable
+internal fun PlaybackStrip(state: MediaState, media: MediaRepository, onOpen: () -> Unit, modifier: Modifier) {
+    val palette = LocalDeckPalette.current
+    BoxWithConstraints(modifier.card(22)) {
+        val showTitle = maxWidth >= 286.dp
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            if (showTitle) {
+                Column(Modifier.weight(1f).height(64.dp).pressClickable(onClick = onOpen).padding(start = 10.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    Text(state.title.ifBlank { stringResource(R.string.dock_music) }, fontSize = cappedSp(17f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold, color = palette.text)
+                    if (state.artist.isNotBlank()) Text(state.artist, fontSize = cappedSp(14f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = palette.muted)
+                }
+            }
+            ControlButton(Icons.Rounded.SkipPrevious, stringResource(R.string.media_previous), 64) { media.previous() }
+            ControlButton(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                stringResource(if (state.playing) R.string.media_pause else R.string.play), 64, filled = true,
+                onClick = media::togglePlay)
+            ControlButton(Icons.Rounded.SkipNext, stringResource(R.string.media_next), 64) { media.next() }
+        }
+    }
 }

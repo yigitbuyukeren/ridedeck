@@ -23,6 +23,8 @@ import com.ridedeck.app.data.PlaceKind
 import com.ridedeck.app.data.hasFreshFix
 import com.ridedeck.app.data.SavedPlace
 import android.content.Context
+import android.os.SystemClock
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -89,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -238,15 +241,19 @@ fun MapScreen(
     detourUi: DetourQuoteUi? = null,
     onCalculateDetour: ((Place) -> Unit)? = null,
     onCloseDetour: () -> Unit = {},
+    onUndoClearRecents: (List<Place>) -> Unit = {},
+    onGrantLocation: () -> Unit = {},
 ) {
     val ui by nav.ui.collectAsStateWithLifecycle()
     val fuel by nav.fuel.collectAsStateWithLifecycle()
     val options by nav.options.collectAsStateWithLifecycle()
     val me by locationState.collectAsStateWithLifecycle()
+    val sosActive = LocalSosActive.current
+    val locked by rememberUpdatedState(inputLocked || sosActive)
     var selectedDetourStation by remember { mutableStateOf<Place?>(null) }
     val selectedDetourUi = detourQuoteForSelection(selectedDetourStation, detourUi)
-    LaunchedEffect(fuel.visible) {
-        if (!fuel.visible) {
+    LaunchedEffect(fuel.visible, locked, ui.navigating) {
+        if (!fuel.visible || locked || !ui.navigating) {
             selectedDetourStation = null
             onCloseDetour()
         }
@@ -266,12 +273,50 @@ fun MapScreen(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
     var centeredOnce by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf<Place?>(null) }
-    var typing by remember { mutableStateOf(false) }
+    var saving by remember(locked) { mutableStateOf<Place?>(null) }
+    var typing by remember(locked) { mutableStateOf(false) }
+    var addingStop by remember(locked, ui.navigating, ui.destination?.point) { mutableStateOf(false) }
+    val clearRecents = { if (!locked) onClearRecents() }
+    var pendingPoint by remember(locked, ui.navigating, ui.destination?.point, ui.rerouting, ui.arrived) {
+        mutableStateOf<GeoPoint?>(null)
+    }
+    val selectedPointName = stringResource(R.string.selected_place)
+    // MapLibre installs this listener only once. Resolve the current lock and guidance at dispatch.
+    val onMapLongPress by rememberUpdatedState<(GeoPoint) -> Unit> { point ->
+        when (mapPointAction(nav.ui.value, locked, addingStop)) {
+            MapPointAction.IGNORE -> Unit
+            MapPointAction.CONFIRM -> pendingPoint = point
+            MapPointAction.ADD_STOP -> {
+                addingStop = false
+                typing = false
+                nav.addStop(Place(selectedPointName, "", point))
+            }
+            MapPointAction.PREVIEW -> {
+                saving = null
+                typing = false
+                nav.selectPoint(point)
+            }
+        }
+    }
+
+    var showLocationHelp by remember(sosActive) { mutableStateOf(false) }
+    fun LocationState.currentIssue() = mapLocationIssue(System.currentTimeMillis(), SystemClock.elapsedRealtime())
+    val locationIssue = if (showLocationHelp) me.currentIssue() else null
+    LaunchedEffect(locationIssue, showLocationHelp) {
+        if (locationIssue == null) showLocationHelp = false
+    }
+    fun withCurrentFix(action: (LocationState) -> Unit) {
+        val latest = locationState.value
+        showLocationHelp = latest.currentIssue() != null
+        if (!showLocationHelp) action(latest)
+    }
+    val findFuel: () -> Unit = {
+        withCurrentFix { nav.findFuel() }
+        if (showLocationHelp && fuel.visible) nav.closeFuel()
+    }
     // Ending an active ride is destructive and must not be one stray tap at speed.
-    var confirmStop by remember { mutableStateOf(false) }
+    var confirmStop by remember(sosActive) { mutableStateOf(false) }
     val requestStop: () -> Unit = { confirmStop = true }
-    LaunchedEffect(inputLocked) { if (inputLocked) typing = false }
 
     // A hot phone gets a calmer map: fewer frames per second; otherwise use the display's rate.
     LaunchedEffect(lowPower, fullFps) { mapView.setMaximumFps(if (lowPower) LOW_POWER_FPS else fullFps) }
@@ -292,7 +337,6 @@ fun MapScreen(
 
     // My position marker and the navigation chase camera are drawn per frame (see SmoothFollow).
     var overview by remember { mutableStateOf(false) }
-    var addingStop by remember { mutableStateOf(false) }
     val pose = CameraPlan.pose(speedKmh, if (ui.navigating) ui.distToNextM else 0)
     var camZoom by remember { mutableStateOf(pose.zoom) }
     var camTilt by remember { mutableStateOf(pose.tilt) }
@@ -434,7 +478,7 @@ fun MapScreen(
                         m.uiSettings.isLogoEnabled = false
                         m.uiSettings.isAttributionEnabled = false
                         m.addOnMapLongClickListener { latLng ->
-                            nav.selectPoint(GeoPoint(latLng.latitude, latLng.longitude))
+                            onMapLongPress(GeoPoint(latLng.latitude, latLng.longitude))
                             true
                         }
                     }
@@ -442,26 +486,53 @@ fun MapScreen(
             },
         )
 
-        // Left side panel, CarPlay style.
-        Column(
+        val chosen = saving
+        val online = rememberOnline(context)
+        val offlineAreas by com.ridedeck.app.data.OfflineMaps.areas.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { com.ridedeck.app.data.OfflineMaps.load(context) }
+        val searchPanelShowing = chosen == null && !fuel.visible && !ui.navigating && !ui.arrived &&
+            !ui.cachedRouteNeedsNetwork && (ui.route == null || addingStop)
+        MapPanelColumn(
             modifier = Modifier.fillMaxHeight().width(panelWidth).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            ui = ui,
+            onStop = requestStop,
+            status = {
+                if (locationIssue != null) {
+                    MapLocationNotice(
+                        issue = locationIssue, locked = locked,
+                        onGrantLocation = { if (!locked) onGrantLocation() },
+                        onOpenSettings = {
+                            if (!locked && !openReadinessAction(context, ReadinessAction.LOCATION_SOURCE)) {
+                                Toast.makeText(context, R.string.readiness_settings_unavailable, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                }
+                MapStatusChips(
+                    rerouting = ui.rerouting,
+                    degraded = ui.guidanceDegraded,
+                    error = ui.error,
+                    navigating = ui.navigating,
+                    idleError = !searchPanelShowing,
+                )
+                if (!online && herePoint != null && !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, herePoint)) {
+                    Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
+                }
+            },
         ) {
-            val chosen = saving
-            // Reserve the status-chip space first; the panel takes the rest, so an error chip cannot be pushed off-screen.
-            Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 chosen != null -> SaveChooser(
                     place = chosen,
-                    onPick = { kind -> onSavePlace(kind, chosen); saving = null },
+                    onPick = { kind -> if (!locked) onSavePlace(kind, chosen); saving = null },
                     onCancel = { saving = null },
                 )
                 fuel.visible -> FuelPanel(
                     fuel = fuel,
                     guiding = ui.navigating,
-                    onGo = nav::selectPlace,
-                    onAddStop = nav::addStop,
-                    onRetry = nav::findFuel,
+                    locked = locked,
+                    onGo = { if (!locked && !nav.ui.value.navigating) nav.selectPlace(it) },
+                    onAddStop = { place -> if (!locked && nav.ui.value.navigating) withCurrentFix { nav.detourVia(place) } },
+                    onRetry = findFuel,
                     onClose = {
                         selectedDetourStation = null
                         onCloseDetour()
@@ -477,89 +548,71 @@ fun MapScreen(
                     },
                     onCalculateDetour = onCalculateDetour?.let { calculate ->
                         { place ->
-                            selectedDetourStation = place
-                            onCloseDetour()
-                            calculate(place)
+                            if (!locked && nav.ui.value.navigating) {
+                                selectedDetourStation = place
+                                onCloseDetour()
+                                calculate(place)
+                            }
                         }
+                    },
+                    onCloseDetour = {
+                        selectedDetourStation = null
+                        onCloseDetour()
                     },
                 )
                 ui.navigating -> ManeuverBanner(ui)
                 ui.arrived -> ArrivedCard(
                     next = ui.finalDestination,
-                    onContinue = onContinueNavigation,
+                    onContinue = { if (!locked) onContinueNavigation() },
+                    locked = locked,
                     onDone = requestStop,
                 )
-                ui.cachedRouteNeedsNetwork && ui.route == null -> CachedRouteNeedsNetworkNotice(onRetry = onRetryCachedNetwork)
+                ui.cachedRouteNeedsNetwork && ui.route == null -> CachedRouteNeedsNetworkNotice(onRetry = onRetryCachedNetwork.takeUnless { locked })
                 addingStop && ui.route != null && !ui.navigating -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, { addingStop = false; typing = false }, Modifier.fillMaxWidth())
                     SearchPanel(
-                        ui = ui, locked = inputLocked, typing = typing,
+                        ui = ui, locked = locked, typing = typing,
                         onFocus = { typing = true },
                         onSearch = { typing = false; nav.search() },
                         places = places,
-                        onSelect = { nav.addStop(it); addingStop = false; typing = false },
+                        onSelect = { if (!locked) nav.addStop(it); addingStop = false; typing = false },
                         onSave = { saving = it },
-                        onRemovePlace = onRemovePlace, recents = recents, onClearRecents = onClearRecents,
+                        onRemovePlace = onRemovePlace, recents = recents, onClearRecents = clearRecents,
+                        onUndoClearRecents = onUndoClearRecents,
                         onSuggestion = { typing = false; nav.onQueryChange(it); nav.search() },
                         here = herePoint,
                     )
                 }
                 ui.route != null -> RouteCard(
-                    ui, options, onOptions = nav::setOptions,
-                    canOpenExternal = !inputLocked,
-                    onStart = onStartNavigation, onCancel = nav::stopNavigation, onChoose = nav::chooseRoute,
-                    onRefreshCached = { nav.refreshCachedPreview() },
-                    onAddStop = { addingStop = true; nav.onQueryChange("") },
-                    onRemoveStop = nav::removeStop,
+                    ui, options, onOptions = { if (!locked) nav.setOptions(it) },
+                    canOpenExternal = !locked,
+                    locked = locked,
+                    onStart = { if (!locked) onStartNavigation() },
+                    onCancel = { if (!locked && !nav.ui.value.navigating) nav.stopNavigation() },
+                    onChoose = { if (!locked) nav.chooseRoute(it) },
+                    onRefreshCached = { if (!locked) nav.refreshCachedPreview() },
+                    onRefreshPreview = { if (!locked) withCurrentFix { nav.refreshPreview() } },
+                    onAddStop = { if (!locked) { addingStop = true; nav.onQueryChange("") } },
+                    onRemoveStop = { if (!locked) nav.removeStop(it) },
                     saved = ui.destination?.let { d -> places.any { Geo.distance(it.place.point, d.point) < SAVED_SPOT_M } } == true,
                     onSave = { ui.destination?.let { saving = it } },
                 )
                 else -> SearchPanel(
                     here = herePoint,
                     ui = ui,
-                    locked = inputLocked,
+                    locked = locked,
                     typing = typing,
                     onFocus = { typing = true },
                     onSearch = { typing = false; nav.search() },
                     places = places,
-                    onSelect = nav::selectPlace,
+                    onSelect = { if (!locked && !nav.ui.value.navigating) nav.selectPlace(it) },
                     onSave = { saving = it },
                     onRemovePlace = onRemovePlace,
                     recents = recents,
-                    onClearRecents = onClearRecents,
+                    onClearRecents = clearRecents,
+                    onUndoClearRecents = onUndoClearRecents,
                     onSuggestion = { typing = false; nav.onQueryChange(it); nav.search() },
                 )
-            }
-            }
-            // The search panel prints ui.error inside the panel; every other panel (route preview,
-            // save chooser, fuel, arrival) has no error line of its own, so the chip shows it too.
-            val searchPanelShowing = chosen == null && !fuel.visible && !ui.navigating && !ui.arrived &&
-                !ui.cachedRouteNeedsNetwork && (ui.route == null || addingStop)
-            MapStatusChips(
-                rerouting = ui.rerouting,
-                degraded = ui.guidanceDegraded,
-                error = ui.error,
-                navigating = ui.navigating,
-                idleError = !searchPanelShowing,
-            )
-            val online = rememberOnline(LocalContext.current)
-            val offlineAreas by com.ridedeck.app.data.OfflineMaps.areas.collectAsStateWithLifecycle()
-            LaunchedEffect(Unit) { com.ridedeck.app.data.OfflineMaps.load(context) }
-            if (!online && me.hasFreshFix(System.currentTimeMillis()) && !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, GeoPoint(me.lat, me.lon))) {
-                Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
-            }
-            if (!ui.navigating) MapCredit()
-        }
-
-        if (ui.navigating) {
-            // While guiding the trip bar owns the bottom-left corner; the map credit sits under it
-            // so neither one is covered.
-            Column(
-                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).width(panelWidth),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TripBar(ui, onStop = requestStop)
-                MapCredit()
             }
         }
 
@@ -570,16 +623,15 @@ fun MapScreen(
         ) {
             RoundIconButton(Icons.Rounded.Close, stringResource(R.string.message_dismiss), onClick = onClose)
             if (!ui.arrived) {
-                RoundIconButton(Icons.Rounded.LocalGasStation, stringResource(R.string.fuel_title), onClick = { if (fuel.visible) nav.closeFuel() else nav.findFuel() })
+                RoundIconButton(Icons.Rounded.LocalGasStation, stringResource(R.string.fuel_title), onClick = { if (fuel.visible) nav.closeFuel() else findFuel() })
             }
             if (ui.navigating) {
                 RoundIconButton(Icons.Rounded.ZoomOutMap, stringResource(R.string.map_overview), onClick = { overview = !overview })
             }
             if (!ui.navigating) {
                 RoundIconButton(Icons.Rounded.MyLocation, stringResource(R.string.map_recenter), onClick = {
-                    val m = map
-                    if (m != null && me.fixAtMs > 0) {
-                        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lon), 16.0), 600)
+                    withCurrentFix { fix ->
+                        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(fix.lat, fix.lon), 16.0), 600)
                     }
                 })
             }
@@ -606,6 +658,23 @@ fun MapScreen(
             }
         }
 
+        pendingPoint?.let { point ->
+            val place = Place(selectedPointName, "", point)
+            fun confirm(action: (Place) -> Unit) {
+                val current = nav.ui.value
+                if (pendingPoint != point || current.destination?.point != ui.destination?.point ||
+                    mapPointAction(current, locked, addingStop) != MapPointAction.CONFIRM) return
+                pendingPoint = null
+                withCurrentFix { action(place) }
+            }
+            MapPointDialog(
+                point = point,
+                onReplace = { confirm(nav::replaceDestination) },
+                onAddStop = { confirm(nav::detourVia) },
+                onCancel = { pendingPoint = null },
+            )
+        }
+
         StopConfirmDialog(
             visible = confirmStop,
             onConfirm = { confirmStop = false; nav.stopNavigation() },
@@ -613,7 +682,7 @@ fun MapScreen(
         )
 
         // The app's own keyboard: it covers the lower part of the map, never resizes anything.
-        if (typing && !inputLocked) {
+        if (typing && !locked) {
             SearchKeyboard(
                 query = ui.query,
                 onQuery = nav::onQueryChange,
@@ -747,6 +816,31 @@ internal const val ME_ARROW_IMAGE = "me-arrow"
 
 // ---- panel pieces -------------------------------------------------------------------------
 
+/** Measure the trip bar and credit first, then share the remaining height between content and alerts. */
+@Composable
+internal fun MapPanelColumn(
+    ui: NavUi,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+    status: @Composable () -> Unit,
+    panel: @Composable () -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val alertLimit = (maxHeight * 0.45f).coerceAtLeast(64.dp)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { panel() }
+                Column(
+                    Modifier.heightIn(max = alertLimit).verticalScroll(rememberScrollState()).testTag("map-alerts"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) { status() }
+            }
+        }
+        if (ui.navigating) TripBar(ui, onStop)
+        MapCredit(Modifier.testTag("map-panel-credit"))
+    }
+}
+
 @Composable
 private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
@@ -774,7 +868,16 @@ internal fun SearchPanel(
     onSuggestion: (String) -> Unit,
     /** Where the driver is, for the distance beside each result; null hides the distances. */
     here: GeoPoint? = null,
+    onUndoClearRecents: (List<Place>) -> Unit = {},
 ) {
+    // Delete immediately. Only this in-memory copy expires, even if the lazy row scrolls away.
+    var undo by remember(locked) { mutableStateOf<List<Place>?>(null) }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            delay(RECENTS_UNDO_MS)
+            undo = null
+        }
+    }
     GlassPanel(Modifier.fillMaxWidth().testTag("map-search-panel")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // The query is typed on the app's own keyboard; this box just shows it and opens the keyboard.
@@ -808,12 +911,19 @@ internal fun SearchPanel(
                     item { Text(stringResource(R.string.searching), fontSize = 15.sp, color = DeckColors.Gray) }
                 } else if (ui.error != null) {
                     item { Text(ui.error, fontSize = 15.sp, color = DeckColors.Orange) }
-                } else if (locked) {
-                    item { Text(stringResource(R.string.search_locked), fontSize = 14.sp, color = DeckColors.Orange) }
-                } else if (ui.results.isEmpty() && ui.query.isEmpty()) {
+                }
+                if (locked) {
+                    item { Text(stringResource(R.string.map_edit_parked), fontSize = 14.sp, color = DeckColors.Orange) }
+                    return@LazyColumn
+                }
+                if (ui.results.isEmpty() && !ui.loading && !ui.searching && ui.error == null) {
                     item {
                         Text(
-                            stringResource(if (places.isEmpty()) R.string.saved_hint else R.string.hint_long_press),
+                            stringResource(when {
+                                ui.query.isNotBlank() -> R.string.map_search_again
+                                places.isEmpty() -> R.string.saved_hint
+                                else -> R.string.hint_long_press
+                            }),
                             fontSize = 14.sp, color = DeckColors.Gray,
                         )
                     }
@@ -839,7 +949,21 @@ internal fun SearchPanel(
                 }
                 if (ui.results.isEmpty() && !ui.loading) {
                     item { SavedTiles(places, onGo = onSelect, onRemove = onRemovePlace) }
-                    if (recents.isNotEmpty()) item { RecentTiles(recents, onGo = onSelect, onClear = onClearRecents) }
+                    if (undo != null || recents.isNotEmpty()) item {
+                        RecentTiles(
+                            recents, onGo = onSelect, canUndo = undo != null,
+                            onClear = {
+                                undo = recents.toList()
+                                onClearRecents()
+                            },
+                            onUndo = {
+                                undo?.let { snapshot ->
+                                    undo = null
+                                    onUndoClearRecents(snapshot)
+                                }
+                            },
+                        )
+                    }
                 }
                 items(ui.results) { place ->
                     val saved = places.any { Geo.distance(it.place.point, place.point) < SAVED_SPOT_M }
@@ -878,55 +1002,43 @@ internal fun SearchPanel(
     }
 }
 
-/** How long the clear action keeps the history around for Undo before it really erases it. */
 private const val RECENTS_UNDO_MS = 5_000L
 
-/**
- * The last chosen destinations as tiles, plus a clear action. Clearing hides the tiles at once and
- * offers Undo; the history is really erased only if Undo is not tapped within the window.
- */
 @Composable
-private fun RecentTiles(recents: List<Place>, onGo: (Place) -> Unit, onClear: () -> Unit) {
-    var clearing by remember { mutableStateOf(false) }
-    LaunchedEffect(clearing) {
-        if (clearing) {
-            delay(RECENTS_UNDO_MS)
-            onClear()
+private fun RecentTiles(
+    recents: List<Place>,
+    onGo: (Place) -> Unit,
+    canUndo: Boolean,
+    onClear: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    if (canUndo) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh).padding(start = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = DeckColors.Gray, modifier = Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.recents_undo), DeckColors.Blue, onUndo, Modifier.widthIn(min = 64.dp),
+                minHeight = 64.dp, horizontalPadding = 10.dp, fontSize = 15.sp, haptic = RideHaptic.Confirm,
+            )
         }
+        return
     }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (clearing) {
-            item {
-                Row(
-                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
-                        .padding(start = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = DeckColors.Gray)
-                    Box(
-                        modifier = Modifier.size(64.dp).pressClickable(haptic = RideHaptic.Confirm) { clearing = false },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(stringResource(R.string.recents_undo), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Blue)
-                    }
-                }
-            }
-        } else {
-            items(recents) { place ->
-                Box(
-                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
-                        .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-            item {
-                Box(
-                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp))
-                        .pressClickable(haptic = RideHaptic.Reject) { clearing = true }.padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
-            }
+        items(recents) { place ->
+            Box(
+                modifier = Modifier.height(64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                    .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        item {
+            Box(
+                modifier = Modifier.height(64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
+                    .pressClickable(haptic = RideHaptic.Reject, onClick = onClear).padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
         }
     }
 }
@@ -1052,12 +1164,16 @@ internal fun RouteCard(
     onRefreshCached: () -> Unit = {},
     /** Test seam; production callers use the apps actually installed on this device. */
     externalNavApps: List<NavApp>? = null,
+    locked: Boolean = false,
+    onRefreshPreview: () -> Unit = {},
 ) {
     val route = ui.route ?: return
     val context = LocalContext.current
     // PackageManager is a binder query; running it during composition delayed the first preview frame.
     // The test seam stays synchronous, and production starts with an empty list for one frame.
-    val externalApps = if (externalNavApps != null) {
+    val externalApps = if (locked || !canOpenExternal) {
+        emptyList()
+    } else if (externalNavApps != null) {
         externalNavApps
     } else {
         val installed by produceState(initialValue = emptyList<NavApp>(), context) {
@@ -1070,7 +1186,7 @@ internal fun RouteCard(
         installed
     }
     val debuggable = remember { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(locked) { mutableStateOf(false) }
     val now by rememberNowMs()
     val eta = DateFormat.getTimeFormat(context).format(Date(now + route.durationS.toLong() * 1000))
     GlassPanel(Modifier.fillMaxWidth().testTag("map-route-card")) {
@@ -1079,8 +1195,15 @@ internal fun RouteCard(
           Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(ui.destination?.name.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (ui.loading) stringResource(R.string.route_updating)
+                    else "${formatDistance(route.distanceM.toInt())} · ${formatDuration(LocalContext.current, route.durationS.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
+                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                )
                 val showExternal = externalApps.isNotEmpty() && canOpenExternal
-                if (!showExternal) {
+                if (locked) {
+                    Text(stringResource(R.string.map_edit_parked), fontSize = 15.sp, color = DeckColors.Orange)
+                } else if (!showExternal) {
                     // No external target: keep Save compact instead of turning it into a full-width bar.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         SavePlaceAction(saved, onSave, Modifier.widthIn(min = 88.dp, max = 140.dp))
@@ -1102,11 +1225,6 @@ internal fun RouteCard(
                     }
                 }
             }
-            Text(
-                if (ui.loading) stringResource(R.string.route_updating)
-                else "${formatDistance(route.distanceM.toInt())} · ${formatDuration(LocalContext.current, route.durationS.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
-                fontSize = 16.sp, color = DeckColors.Gray,
-            )
             if (ui.cachedPreview) {
                 Text(stringResource(R.string.cached_route_notice), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 val coverageNotice = when (ui.cachedPreviewMapCoverage) {
@@ -1124,7 +1242,7 @@ internal fun RouteCard(
                     Text(stringResource(R.string.cached_route_needs_refresh), fontSize = 14.sp, color = DeckColors.Orange)
                 }
                 // No duplicate refresh requests while one is in flight; the route stays visible on failure.
-                if (!ui.loading) {
+                if (!ui.loading && !locked) {
                     PillButton(
                         stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRefreshCached,
                         Modifier.fillMaxWidth().testTag("cached-route-refresh"),
@@ -1145,7 +1263,7 @@ internal fun RouteCard(
                             Text("${i + 1}. ${stop.name}", fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             // Deleting a stop belongs to the 64 dp X alone, never to the whole row;
                             // cached previews stay read-only until they are refreshed.
-                            if (!ui.cachedPreview) {
+                            if (!ui.cachedPreview && !locked) {
                                 Box(
                                     modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { onRemoveStop(i) },
                                     contentAlignment = Alignment.Center,
@@ -1157,7 +1275,7 @@ internal fun RouteCard(
                     }
                 }
             }
-            if (ui.choices.size > 1 && !ui.cachedPreview) {
+            if (ui.choices.size > 1 && !ui.cachedPreview && !locked) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ui.choices.forEachIndexed { i, r ->
                         val delta = (r.durationS - ui.choices.first().durationS).toInt() / 60
@@ -1172,29 +1290,36 @@ internal fun RouteCard(
                     }
                 }
             }
-            if (!ui.cachedPreview) {
+            if (!ui.cachedPreview && !locked) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip(stringResource(R.string.opt_no_highway), options.avoidHighways, { onOptions(options.copy(avoidHighways = !options.avoidHighways)) }, Modifier.weight(1f))
                     OptionChip(stringResource(R.string.opt_no_toll), options.avoidTolls, { onOptions(options.copy(avoidTolls = !options.avoidTolls)) }, Modifier.weight(1f))
                 }
             }
-            if (debuggable && !ui.cachedPreview) {
+            if (debuggable && !ui.cachedPreview && !locked) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip(stringResource(R.string.debug_sim_1x), false, { DebugSim.start(route, 1); onStart() }, Modifier.weight(1f))
                     OptionChip(stringResource(R.string.debug_sim_4x), false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
                 }
             }
-            if (ahead.size < 3 && canOpenExternal && !ui.cachedPreview) OptionChip(stringResource(R.string.add_stop), false, onAddStop, Modifier.fillMaxWidth())
+            if (ahead.size < 3 && canOpenExternal && !ui.cachedPreview && !locked) OptionChip(stringResource(R.string.add_stop), false, onAddStop, Modifier.fillMaxWidth())
           }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val startDisabled = ui.cachedPreviewStartBlocked || ui.cachedRouteNeedsNetwork || (ui.cachedPreview && ui.loading)
+            if (!locked) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val refresh = ui.canRefreshPreview && !ui.cachedPreview
+                val startDisabled = ui.cachedPreviewStartBlocked || ui.cachedRouteNeedsNetwork || ((ui.cachedPreview || refresh) && ui.loading)
+                val primary: @Composable (Modifier) -> Unit = { target ->
+                    when {
+                        startDisabled -> CachedStartDisabled(target.testTag("cached-start-disabled"))
+                        refresh -> PillButton(
+                            stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRefreshPreview,
+                            target.testTag("map-refresh-preview"), horizontalPadding = 8.dp, fontSize = 16.sp,
+                        )
+                        else -> PillButton(stringResource(R.string.start), DeckColors.Green, onStart, target)
+                    }
+                }
                 if (maxWidth >= 200.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (startDisabled) {
-                            CachedStartDisabled(Modifier.weight(2f).testTag("cached-start-disabled"))
-                        } else {
-                            PillButton(stringResource(R.string.start), DeckColors.Green, onStart, Modifier.weight(2f))
-                        }
+                        primary(Modifier.weight(2f))
                         PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.weight(1f), horizontalPadding = 8.dp)
                     }
                 } else {
@@ -1204,11 +1329,7 @@ internal fun RouteCard(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (startDisabled) {
-                            CachedStartDisabled(Modifier.widthIn(min = 112.dp).testTag("cached-start-disabled"))
-                        } else {
-                            PillButton(stringResource(R.string.start), DeckColors.Green, onStart, Modifier.widthIn(min = 112.dp))
-                        }
+                        primary(Modifier.widthIn(min = 112.dp))
                         PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.widthIn(min = 88.dp), horizontalPadding = 8.dp)
                     }
                 }
@@ -1460,7 +1581,7 @@ internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel
 }
 
 @Composable
-internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Unit) {
+internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Unit, locked: Boolean = false) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-arrived-card")) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -1469,7 +1590,8 @@ internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Uni
             )
             if (next != null) {
                 Text(next.name, fontSize = 16.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PillButton(stringResource(R.string.continue_trip), DeckColors.Green, onContinue, Modifier.fillMaxWidth())
+                if (locked) Text(stringResource(R.string.map_edit_parked), color = DeckColors.Orange)
+                else PillButton(stringResource(R.string.continue_trip), DeckColors.Green, onContinue, Modifier.fillMaxWidth())
                 PillButton(stringResource(R.string.finish), DeckColors.PanelHigh, onDone, Modifier.fillMaxWidth())
             } else {
                 PillButton(stringResource(R.string.ok), DeckColors.Blue, onDone, Modifier.fillMaxWidth())
@@ -1492,9 +1614,10 @@ internal fun FuelPanel(
     onSelectDetourStation: ((Place) -> Unit)? = null,
     onCalculateDetour: ((Place) -> Unit)? = null,
     onCloseDetour: () -> Unit = {},
+    locked: Boolean = false,
 ) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-fuel-panel")) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val header: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1510,13 +1633,35 @@ internal fun FuelPanel(
                     Icon(Icons.Rounded.Close, stringResource(R.string.message_dismiss), tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
-            when {
-                fuel.loading -> Text(stringResource(R.string.fuel_searching), fontSize = 15.sp, color = DeckColors.Gray)
-                fuel.error != null -> {
-                    Text(fuel.error, fontSize = 15.sp, color = DeckColors.Orange)
-                    PillButton(stringResource(R.string.retry), DeckColors.Blue, onRetry, Modifier.fillMaxWidth())
-                }
-                else -> LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-fuel-list"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // On short guidance screens the trip bar leaves too little room for a fixed header.
+            val scrollHeader = maxHeight < 180.dp
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!scrollHeader) header()
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-fuel-list"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (scrollHeader) item { header() }
+                    if (fuel.loading) {
+                        item { Text(stringResource(R.string.fuel_searching), fontSize = 15.sp, color = DeckColors.Gray) }
+                        return@LazyColumn
+                    }
+                    if (fuel.error != null) {
+                        item { Text(fuel.error, fontSize = 15.sp, color = DeckColors.Orange) }
+                        item { PillButton(stringResource(R.string.retry), DeckColors.Blue, onRetry, Modifier.fillMaxWidth()) }
+                        return@LazyColumn
+                    }
+                    if (!locked && guiding && detourStation != null && detourQuote != null) {
+                        item { FuelDetourQuote(detourStation, detourQuote, onCloseDetour) }
+                        return@LazyColumn
+                    }
+                    if (locked) {
+                        item { Text(stringResource(R.string.map_edit_parked), fontSize = 14.sp, color = DeckColors.Orange) }
+                    } else if (guiding && detourStation == null && onSelectDetourStation != null && onCalculateDetour != null) {
+                        item { Text(stringResource(R.string.map_detour_hint), fontSize = 14.sp, color = DeckColors.Gray) }
+                    }
                     items(fuel.stations) { station ->
                         val namedPlace = station.place.copy(
                             name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) },
@@ -1524,17 +1669,15 @@ internal fun FuelPanel(
                         FuelRow(
                             station = station,
                             guiding = guiding,
-                            selected = detourStationKey(detourStation) == detourStationKey(namedPlace),
-                            onSelect = onSelectDetourStation,
+                            locked = locked,
+                            selected = !locked && guiding && detourStationKey(detourStation) == detourStationKey(namedPlace),
+                            onSelect = onSelectDetourStation.takeIf { guiding && !locked },
                             onGo = onGo,
                             onAddStop = onAddStop,
                             onCalculateDetour = onCalculateDetour,
                         )
                     }
                 }
-            }
-            if (detourStation != null && detourQuote != null) {
-                FuelDetourQuote(detourStation, detourQuote, onCloseDetour)
             }
         }
     }
@@ -1553,6 +1696,7 @@ internal fun detourQuoteForSelection(station: Place?, ui: DetourQuoteUi?): Detou
 private fun FuelRow(
     station: FuelStation,
     guiding: Boolean,
+    locked: Boolean,
     selected: Boolean,
     onSelect: ((Place) -> Unit)?,
     onGo: (Place) -> Unit,
@@ -1561,33 +1705,45 @@ private fun FuelRow(
 ) {
     val name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) }
     val place = station.place.copy(name = name)
-    val detail = listOf(station.place.detail, formatDistance(station.distanceM)).filter { it.isNotBlank() }.joinToString(" · ")
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color(0xFF174A7A) else DeckColors.PanelHigh)
-            .semantics { this.selected = selected }
-            .clickable(enabled = onSelect != null) { onSelect?.invoke(place) }
-            .padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+    val surface = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(if (selected) Color(0xFF174A7A) else DeckColors.PanelHigh)
+    val summary: @Composable (Modifier) -> Unit = { modifier ->
+        Column(
+            modifier.heightIn(min = 64.dp)
+                .then(if (onSelect != null) Modifier.semantics { this.selected = selected }
+                    .clickable { onSelect(place) } else Modifier)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, fontSize = 13.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${formatDistance(station.distanceM)} · ${stringResource(R.string.map_station_distance)}", fontSize = 13.sp, color = DeckColors.Gray)
+            if (place.detail.isNotBlank()) {
+                Text(place.detail, fontSize = 13.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            PillButton(
-                stringResource(if (guiding) R.string.fuel_add_stop else R.string.fuel_go),
-                DeckColors.Orange, { if (guiding) onAddStop(place) else onGo(place) },
-                Modifier.padding(6.dp), horizontalPadding = 14.dp,
-            )
-            if (guiding && selected && onCalculateDetour != null) {
+    }
+    if (locked) {
+        summary(surface)
+    } else if (guiding) {
+        Column(surface) {
+            summary(Modifier.fillMaxWidth())
+            if (selected && onCalculateDetour != null) {
                 PillButton(
-                    stringResource(R.string.detour_calculate), DeckColors.Blue,
-                    { onCalculateDetour(place) },
-                    Modifier.padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 14.sp,
+                    stringResource(R.string.detour_calculate), DeckColors.Blue, { onCalculateDetour(place) },
+                    Modifier.fillMaxWidth().padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 16.sp,
                 )
             }
+            PillButton(
+                stringResource(R.string.fuel_add_stop), DeckColors.Orange, { onAddStop(place) },
+                Modifier.fillMaxWidth().padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 16.sp,
+            )
+        }
+    } else {
+        Row(surface, verticalAlignment = Alignment.CenterVertically) {
+            summary(Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.fuel_go), DeckColors.Orange, { onGo(place) },
+                Modifier.padding(6.dp).widthIn(min = 64.dp), horizontalPadding = 14.dp,
+            )
         }
     }
 }
@@ -1694,14 +1850,17 @@ private fun TripBar(ui: NavUi, onStop: () -> Unit) {
     val context = LocalContext.current
     val now by rememberNowMs()
     val eta = DateFormat.getTimeFormat(context).format(Date(now + ui.remainingS * 1000L))
-    GlassPanel(Modifier.fillMaxWidth()) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-trip-bar")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 // Orange when the ride is well off the plan: the time shown is RideDeck's own estimate, not the service's.
-                Text(eta, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (ui.etaDrift) DeckColors.Orange else Color.White)
-                Text("${formatDuration(LocalContext.current, ui.remainingS)} · ${formatDistance(ui.remainingM)}", fontSize = 15.sp, color = DeckColors.Gray)
+                Text(eta, fontSize = cappedSp(26f), fontWeight = FontWeight.Bold, color = if (ui.etaDrift) DeckColors.Orange else Color.White, maxLines = 1)
+                Text("${formatDuration(context, ui.remainingS)} · ${formatDistance(ui.remainingM)}", fontSize = cappedSp(15f), color = DeckColors.Gray, maxLines = 2)
             }
-            PillButton(stringResource(R.string.finish), DeckColors.Red, onStop)
+            PillButton(
+                stringResource(R.string.finish), DeckColors.Red, onStop, Modifier.widthIn(min = 64.dp),
+                horizontalPadding = 12.dp, fontSize = cappedSp(20f),
+            )
         }
     }
 }

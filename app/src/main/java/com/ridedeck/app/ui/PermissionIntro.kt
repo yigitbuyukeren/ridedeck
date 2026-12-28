@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -45,7 +47,7 @@ fun PermissionIntro(row: PermissionRow, onClose: () -> Unit, onOpenReadiness: ((
     val palette = LocalDeckPalette.current
     Box(modifier = Modifier.fillMaxSize().background(palette.wallpaper), contentAlignment = Alignment.Center) {
         Column(
-            modifier = Modifier.fillMaxHeight().symmetricSafePadding().padding(horizontal = 32.dp, vertical = 12.dp).widthIn(max = 640.dp),
+            modifier = Modifier.fillMaxHeight().symmetricSafePadding().padding(horizontal = 32.dp, vertical = 12.dp).widthIn(max = 720.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -61,18 +63,36 @@ fun PermissionIntro(row: PermissionRow, onClose: () -> Unit, onOpenReadiness: ((
                 )
                 Text(stringResource(R.string.perm_intro_sub), fontSize = 15.sp, color = palette.textSecondary, textAlign = TextAlign.Center)
                 PermissionCard(row)
+                val disclosure = stringResource(R.string.perm_intro_location_why)
+                if (row.description != disclosure) {
+                    Text(disclosure, fontSize = 13.sp, lineHeight = 17.sp,
+                        color = palette.textSecondary, textAlign = TextAlign.Center)
+                }
             }
-            if (onOpenReadiness != null) {
+            val done: @Composable (Modifier) -> Unit = { modifier ->
                 PillButton(
-                    stringResource(R.string.readiness_title), palette.track, onOpenReadiness, Modifier.widthIn(min = 260.dp),
-                    textColor = palette.text, minHeight = 64.dp,
+                    stringResource(if (row.granted) R.string.perm_intro_done else R.string.perm_intro_later),
+                    if (row.granted) DeckColors.RouteBlue else palette.cardHigh, onClose, modifier,
+                    textColor = if (row.granted) Color.White else palette.text, minHeight = 64.dp,
+                    fontSize = cappedSp(18f), horizontalPadding = 10.dp,
                 )
             }
-            PillButton(
-                stringResource(if (row.granted) R.string.perm_intro_done else R.string.perm_intro_later),
-                if (row.granted) DeckColors.Blue else palette.track, onClose, Modifier.widthIn(min = 260.dp),
-                textColor = if (row.granted) readableOn(DeckColors.Blue) else palette.text, minHeight = 64.dp,
-            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (onOpenReadiness == null) done(Modifier.fillMaxWidth())
+                else if (maxWidth >= 400.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PillButton(stringResource(R.string.readiness_title), palette.cardHigh, onOpenReadiness,
+                            Modifier.weight(1f), textColor = palette.text, minHeight = 64.dp,
+                            fontSize = cappedSp(18f), horizontalPadding = 10.dp)
+                        done(Modifier.weight(1f))
+                    }
+                } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PillButton(stringResource(R.string.readiness_title), palette.cardHigh, onOpenReadiness,
+                        Modifier.fillMaxWidth(), textColor = palette.text, minHeight = 64.dp,
+                        fontSize = cappedSp(16f), horizontalPadding = 8.dp)
+                    done(Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }
@@ -90,6 +110,6 @@ private fun PermissionCard(row: PermissionRow) {
             Text(row.description, fontSize = 13.sp, lineHeight = 16.sp, color = palette.textSecondary)
         }
         if (row.granted) Text(stringResource(R.string.perm_granted), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = successColor(palette))
-        else PillButton(row.actionLabel, DeckColors.Blue, row.onAction, minHeight = 64.dp, fontSize = 16.sp, horizontalPadding = 18.dp, singleLine = true)
+        else PillButton(row.actionLabel, DeckColors.RouteBlue, row.onAction, textColor = Color.White, minHeight = 64.dp, fontSize = 16.sp, horizontalPadding = 18.dp, singleLine = true)
     }
 }

@@ -1,5 +1,7 @@
 package com.ridedeck.app.ui
 
+import androidx.compose.material.icons.rounded.Lock
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -110,6 +112,7 @@ fun PhoneScreen(
     onGrantAccess: () -> Unit,
     onDial: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     var tab by remember(initialNumber) { mutableStateOf(if (initialNumber != null) PhoneTab.KEYPAD else PhoneTab.RECENTS) }
     val palette = LocalDeckPalette.current
@@ -165,16 +168,17 @@ fun PhoneScreen(
         }
         // Upright, the hint sits above; on a short landscape phone it moves into the keypad's
         // left column so it cannot eat the key targets.
-        if (dialerHint && (narrow || tab != PhoneTab.KEYPAD)) dialerHintRow()
+        if (!keypadLocked && dialerHint && (narrow || tab != PhoneTab.KEYPAD)) dialerHintRow()
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 tab == PhoneTab.KEYPAD -> Keypad(
                     keypadLocked, initialNumber.orEmpty(), contacts, recents, onDial,
-                    footer = if (dialerHint && !narrow) dialerHintRow else null,
+                    footer = if (!keypadLocked && dialerHint && !narrow) dialerHintRow else null,
                 )
+                !hasAccess && keypadLocked -> Notice(stringResource(R.string.panel_park_setup), null) {}
                 !hasAccess -> if (permDeniedForGood) {
                     Notice(stringResource(R.string.phone_perm_denied_body), stringResource(R.string.action_open_settings)) {
-                        context.openAppSettings()
+                        onOpenSettings?.invoke() ?: context.openAppSettings()
                     }
                 } else {
                     Notice(stringResource(R.string.phone_need_perm), stringResource(R.string.phone_allow)) {
@@ -422,7 +426,10 @@ private fun Keypad(
                 }
             }
             if (locked) {
-                Text(stringResource(R.string.phone_keypad_locked), fontSize = 15.sp, color = DeckColors.Orange)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Lock, null, tint = warningColor(palette), modifier = Modifier.size(22.dp))
+                    Text(stringResource(R.string.phone_keypad_locked), fontSize = 15.sp, color = warningColor(palette), fontWeight = FontWeight.SemiBold)
+                }
             } else {
                 // People whose number matches what is typed: a tap fills in the whole number.
                 suggestions.forEach { c ->

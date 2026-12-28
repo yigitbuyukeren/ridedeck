@@ -2,15 +2,27 @@
 
 Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS.md](RELEASE_READINESS.md) içindedir. Aşağıdaki tarihli kayıtlar yeniden çalıştırılmış test sonucu değildir.
 
-**Son güncelleme:** 2026-12-21
+**Son güncelleme:** 2026-12-28
 
 ## Güncel özet
 
 - **Sürüm ve yayın:** `versionName 0.8.0`, `versionCode 10` (`app/build.gradle.kts`); imzalı `v0.8.0` kararlı (prerelease değil) GitHub sürümü 2026-12-21'de yayımlandı. Release imzası `0.6.x`/`0.7.x` ile aynıdır (`0.5.0` ve öncesinden geçiş için kaldırıp kurma gerekir).
-- **Son doğrulama (21 Aralık 2026 — `v0.8.0`):** Debug + release JVM **866/866 PASS** (toplam 1.732, 0 hata/atlama), `lintDebug`/`lintRelease` **0 hata** (87/88 uyarı), `assembleRelease` + `bundleRelease` + `assembleDebugAndroidTest` **PASS**, `apksigner` imza, 16 KB ELF/zipalign, ARM-only ABI, probe asset ve fastlane metadata **PASS**. Full CI x86_64 API 35 instrumentation **209 test, 0 hata** (`87fddfb`, uygulama kodu `v0.8.0` ile aynı; etiket koşusu aralıklı kırmızıydı, ayrıntı [RELEASE_READINESS.md](RELEASE_READINESS.md)).
+- **Son yayın doğrulaması (21 Aralık 2026 — `v0.8.0`):** Debug + release JVM **866/866 PASS** (toplam 1.732, 0 hata/atlama), `lintDebug`/`lintRelease` **0 hata** (87/88 uyarı), `assembleRelease` + `bundleRelease` + `assembleDebugAndroidTest` **PASS**, `apksigner` imza, 16 KB ELF/zipalign, ARM-only ABI, probe asset ve fastlane metadata **PASS**. Full CI x86_64 API 35 instrumentation **209 test, 0 hata** (`87fddfb`, uygulama kodu `v0.8.0` ile aynı; etiket koşusu aralıklı kırmızıydı, ayrıntı [RELEASE_READINESS.md](RELEASE_READINESS.md)).
 - **Ürün kapsamı:** Tek genel araç profili `VehicleProfile.AUTO` kullanılır (Valhalla `auto` costing, 240 km/sa gösterge üst sınırı, 5,0 g kaza darbesi eşiği, 30 km/sa hareket eşiği, `crashNeedsTilt = false`, yalnız benzin durağı). RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi sürüş panelidir; CarPlay veya Android Auto entegrasyonu/projeksiyonu değildir. Araç seçici yoktur; eski araç/asistan/widget verisi göç kodu kaldırılmıştır. Ayarlar 6 bölüme ayrılmıştır (Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem).
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
+
+## 2026-12-28 — Panel ve sürüş kontrolleri (henüz yayımlanmadı)
+
+- **Panel ve ayarlar** · Yeni gündüz/gece renkleri, etiketli yan menü, ayrı GPS durumu ve yönlendirmede genişleyen harita. Etkin oynatma oturumu kısa bir satıra sığar. İlk açılışta hassas konum açıklanır. Altı ayar bölümüne **Tüm ayarlar** üzerinden erişilebilir. SOS kartı eksik kurulum adımını gösterir.
+- **Navigasyon** · Sürüş kilidi haritaya uzun basarak hedef değiştirmeyi, geçmiş işlemlerini ve izin kurulumunu engeller. Dururken değiştirilen hedef veya ara durak için yeni rota doğrulanana kadar yönlendirme korunur. Konum ve rota doğrulanmadan yeni takip oturumu açılmaz. Uzak veya eski başlangıç için **Rotayı güncelle** bulunur. Yeni manevra eski başlangıç hatasını temizler. Harita uyarıları, varış kartı ve telif satırı ayrı alan kullanır.
+- **Arama ve konum** · Yazı değişince eski sonuçlar temizlenir. Son hedeflerin silinmesi anında başlar, geri alma beş saniye açıktır. Konum izni, kapalı GPS ve sinyal bekleme durumları ayrılır. İstasyon listesinde kuş uçuşu, rota önizlemesinde yol mesafesi görünür.
+- **Yolculuk ve park** · GPS takibi ve geçmiş kaydı ayrı durumlar olarak gösterilir. Kısa sürüşlerde mesafe ve hareket süresi koşulları açıklanır. **Park yerim** tek konumu elle kaydeder. Dönüş rotası bu noktayı son hedeflere kopyalamaz.
+- **Yerel kontrol** · Debug JVM 890/890 geçti, 0 hata ve 0 atlama. Android Lint 0 hata, 87 uyarı ve 3 ipucu verdi. Debug APK ve test APK derlendi.
+- **Cihaz testleri** · API 35 üzerinde iki koşuda 138 farklı arayüz testi geçti. İlk koşu 122 testten sonra Android sistem süreci yeniden başladığı için kesildi. Kalan testler ve değişen ekranlar için güncel APK ile yapılan ikinci koşuda 29/29 geçti. İki koşuda tekrarlanan 13 test toplamda bir kez sayıldı.
+- **Son hedefler** · Emülatörde örnek istasyon silindi, geri alındı ve tekrar silindi. Beş saniye dolmadan haritadan çıkıldı. Uygulama yeniden başlatıldığında hedef listesi boştu. Aynı istasyon için listede 730 m kuş uçuşu, rota önizlemesinde 3,0 km yol mesafesi gösterildi.
+- **Elle kontrol** · Android 15 (API 35) emülatöründe Ankara konumuyla gündüz/gece paneli, park noktası kaydetme ve silme, kayıt kapalıyken GPS takibi, uzak başlangıcın reddi, rotayı güncelleme ve yönlendirme denendi. 58 km/sa simülasyonunda uzun basış hedefi kesmedi, müzik kurulumu açılmadı ve telefon tuşları kilitlendi.
+- **Sınırlar** · Gerçek araç, fiziksel cihaz, SMS teslimi, Bluetooth ve tam yayın matrisi bu çalışmada sınanmadı. Sürüm ve imza değişmedi.
 
 ## 2026-12-21 — v0.8.0 bağımsız araç içi sürüş paneli
 

@@ -49,24 +49,24 @@ class DeckPalette(
 private val NightPalette = DeckPalette(
     isDay = false,
     wallpaper = Brush.radialGradient(
-        colors = listOf(Color(0xFF14284D), Color(0xFF0A0F1E), Color(0xFF000000)),
+        colors = listOf(Color(0xFF10283F), Color(0xFF071526), Color(0xFF04101D)),
         center = Offset(300f, 120f),
         radius = 1600f,
     ),
-    card = Color(0xFF1C1C1E),
-    cardHigh = Color(0xFF2C2C2E),
-    glassTop = Color(0x2EFFFFFF),
-    glassBottom = Color(0x14FFFFFF),
-    border = Color(0x26FFFFFF),
+    card = Color(0xFF122438),
+    cardHigh = Color(0xFF213A52),
+    glassTop = Color(0xFF172D45),
+    glassBottom = Color(0xFF0E1E31),
+    border = Color(0x244A9BC4),
     text = Color.White,
     textSecondary = Color(0xB3FFFFFF),
     textTertiary = Color(0x99FFFFFF),
-    muted = Color(0xFF8E8E93),
-    track = Color(0x33FFFFFF),
+    muted = Color(0xFFADC1D6),
+    track = Color(0xFF35516D),
     strong = Color.White,
     onStrong = Color.Black,
-    mediaBase = Color(0xFF0E0E10),
-    scrim = Color(0xFF000000),
+    mediaBase = Color(0xFF102338),
+    scrim = Color(0xFF04101D),
 )
 
 private val DayPalette = DeckPalette(
@@ -77,16 +77,16 @@ private val DayPalette = DeckPalette(
         radius = 1600f,
     ),
     card = Color(0xFFFFFFFF),
-    cardHigh = Color(0xFFE3E7EE),
+    cardHigh = Color(0xFFE3EDF8),
     glassTop = Color(0xE6FFFFFF),
     glassBottom = Color(0xB3FFFFFF),
     border = Color(0x1F000000),
-    text = Color(0xFF0B0E14),
+    text = Color(0xFF10263A),
     textSecondary = Color(0xFF3B4450),
     textTertiary = Color(0xFF55606C),
     muted = Color(0xFF55606C),
     track = Color(0x1F000000),
-    strong = Color(0xFF0B0E14),
+    strong = Color(0xFF10263A),
     onStrong = Color.White,
     mediaBase = Color(0xFFFFFFFF),
     scrim = Color(0xFFF4F8FF),
@@ -96,6 +96,7 @@ val LocalDeckPalette = staticCompositionLocalOf { NightPalette }
 
 object DeckColors {
     val Background = Color(0xFF000000)
+    val RouteBlue = Color(0xFF1056C4)
     val Blue = Color(0xFF0A84FF)
     val Cyan = Color(0xFF64D2FF)
     val Green = Color(0xFF30D158)

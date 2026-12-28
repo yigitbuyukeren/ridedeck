@@ -152,6 +152,196 @@ class MapPanelsUiTest {
         SavedPlace(PlaceKind.WORK, place("İş")),
     )
 
+    @Test fun pendingMapPointRequiresAnExplicitChoiceAndCanBeCancelled() {
+        var replacements = 0
+        var stops = 0
+        var cancellations = 0
+        renderAt(300.dp, 300.dp, 1f) {
+            MapPointDialog(
+                GeoPoint(41.0, 29.0), onReplace = { replacements++ },
+                onAddStop = { stops++ }, onCancel = { cancellations++ },
+            )
+        }
+        val replace = compose.onNodeWithText(string(R.string.map_replace_destination))
+        val stop = compose.onNodeWithText(string(R.string.add_stop))
+        val cancel = compose.onNodeWithText(string(R.string.stop_confirm_cancel))
+        assertTargetAtLeast64("replace", replace.performScrollTo())
+        assertTargetAtLeast64("stop", stop.performScrollTo())
+        assertTargetAtLeast64("cancel", cancel.performScrollTo())
+        cancel.performClick()
+        compose.runOnIdle {
+            assertEquals(1, cancellations)
+            assertEquals(0, replacements)
+            assertEquals(0, stops)
+        }
+    }
+
+    @Test fun clearIsImmediateUndoSurvivesAnEmptyListAndLeavingDoesNotRestoreIt() {
+        val original = listOf(place("A"))
+        val recent = mutableStateOf(original)
+        val visible = mutableStateOf(true)
+        var clears = 0
+        var restores = 0
+        renderAt(356.dp, 320.dp, 1f) {
+            if (visible.value) SearchPanel(
+                ui = NavUi(), locked = false, typing = false, onFocus = {}, onSearch = {},
+                places = emptyList(), onSelect = {}, onSave = {}, onRemovePlace = {},
+                recents = recent.value, onSuggestion = {},
+                onClearRecents = { clears++; recent.value = emptyList() },
+                onUndoClearRecents = { restores++; recent.value = it },
+            )
+        }
+        compose.onNodeWithText(string(R.string.recents_clear)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, clears)
+            assertTrue(recent.value.isEmpty())
+        }
+        val undo = compose.onNodeWithText(string(R.string.recents_undo))
+        assertTargetAtLeast64("undo clear", undo)
+        undo.performClick()
+        compose.runOnIdle {
+            assertEquals(original, recent.value)
+            assertEquals(1, restores)
+        }
+        compose.onNodeWithText(string(R.string.recents_clear)).performClick()
+        compose.runOnIdle { visible.value = false }
+        compose.runOnIdle { visible.value = true }
+        undo.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(2, clears)
+            assertEquals(1, restores)
+            assertTrue(recent.value.isEmpty())
+        }
+    }
+
+    @Test fun motionRemovesHistoryAndAnyPendingUndo() {
+        val locked = mutableStateOf(false)
+        val recent = mutableStateOf(listOf(place("A")))
+        renderAt(356.dp, 320.dp, 1f) {
+            SearchPanel(
+                ui = NavUi(), locked = locked.value, typing = false, onFocus = {}, onSearch = {},
+                places = savedPlaces(), onSelect = {}, onSave = {}, onRemovePlace = {},
+                recents = recent.value, onSuggestion = {}, onClearRecents = { recent.value = emptyList() },
+            )
+        }
+        compose.onNodeWithText(string(R.string.recents_clear)).performClick()
+        compose.onNodeWithText(string(R.string.recents_undo)).assertIsDisplayed()
+        compose.runOnIdle { locked.value = true }
+        compose.onNodeWithText(string(R.string.map_edit_parked)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.saved_home)).assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.recents_undo)).assertDoesNotExist()
+        compose.runOnIdle { locked.value = false }
+        compose.onNodeWithText(string(R.string.recents_undo)).assertDoesNotExist()
+    }
+
+    @Test fun undoExpiresWithoutASecondDelete() {
+        var clears = 0
+        val recent = mutableStateOf(listOf(place("A")))
+        renderAt(356.dp, 320.dp, 1f) {
+            SearchPanel(
+                ui = NavUi(), locked = false, typing = false, onFocus = {}, onSearch = {},
+                places = emptyList(), onSelect = {}, onSave = {}, onRemovePlace = {},
+                recents = recent.value, onSuggestion = {},
+                onClearRecents = { clears++; recent.value = emptyList() },
+            )
+        }
+        compose.onNodeWithText(string(R.string.recents_clear)).performClick()
+        compose.onNodeWithText(string(R.string.recents_undo)).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(5_100L)
+        compose.onNodeWithText(string(R.string.recents_undo)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, clears) }
+    }
+
+    @Test fun routeRefreshReplacesStartUntilThePreviewIsReadyAndDisappearsWhileLocked() {
+        val locked = mutableStateOf(false)
+        var refreshes = 0
+        var starts = 0
+        renderAt(280.dp, 320.dp, 1f) {
+            RouteCard(
+                ui = NavUi(route = route(900.0, 90.0), destination = place("A"), canRefreshPreview = true),
+                options = RouteOptions(), onOptions = {}, canOpenExternal = false, saved = false,
+                onSave = {}, onStart = { starts++ }, onCancel = {}, onChoose = {}, onAddStop = {},
+                onRemoveStop = {}, onRefreshPreview = { refreshes++ }, locked = locked.value,
+            )
+        }
+        val refresh = compose.onNodeWithTag("map-refresh-preview")
+        assertTargetAtLeast64("refresh", refresh)
+        refresh.performClick()
+        compose.onNodeWithText(string(R.string.start)).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, refreshes)
+            assertEquals(0, starts)
+            locked.value = true
+        }
+        refresh.assertDoesNotExist()
+        compose.onNodeWithTag("map-save-action").assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.cancel)).assertDoesNotExist()
+    }
+
+    @Test fun guidanceStatusTripAndAttributionHaveSeparateSpace() {
+        renderAt(280.dp, 300.dp, 1f) {
+            MapPanelColumn(
+                ui = NavUi(navigating = true), onStop = {}, modifier = Modifier.fillMaxSize(),
+                status = { MapStatusChips(false, false, "GPS", navigating = true) },
+            ) { Box(Modifier.fillMaxSize()) }
+        }
+        val chip = compose.onNodeWithTag("map-status-chip").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val trip = compose.onNodeWithTag("map-trip-bar").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val credit = compose.onNodeWithTag("map-panel-credit").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(chip.bottom <= trip.top)
+        assertTrue(trip.bottom <= credit.top)
+    }
+
+    @Test fun locationActionsMatchTheProblemAndStayUnavailableWhileMoving() {
+        val issue = mutableStateOf(MapLocationIssue.PERMISSION)
+        val locked = mutableStateOf(false)
+        var grants = 0
+        var settings = 0
+        renderAt(240.dp, 300.dp, 1f) {
+            MapLocationNotice(issue.value, locked.value, { grants++ }, { settings++ })
+        }
+        val allow = compose.onNodeWithText(string(R.string.action_allow))
+        assertTargetAtLeast64("allow", allow)
+        allow.performClick()
+        compose.runOnIdle { issue.value = MapLocationIssue.GPS_OFF }
+        allow.assertDoesNotExist()
+        val open = compose.onNodeWithText(string(R.string.map_location_settings))
+        assertTargetAtLeast64("settings", open)
+        open.performClick()
+        compose.runOnIdle { locked.value = true }
+        open.assertDoesNotExist()
+        compose.runOnIdle { locked.value = false; issue.value = MapLocationIssue.WAITING }
+        compose.onNodeWithText(string(R.string.map_location_waiting)).assertIsDisplayed()
+        allow.assertDoesNotExist()
+        open.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, grants)
+            assertEquals(1, settings)
+        }
+    }
+
+    @Test fun selectingAStationExplainsDistanceAndOnlyOffersDetourWhileParked() {
+        val station = place("A")
+        val selected = mutableStateOf<Place?>(null)
+        val locked = mutableStateOf(false)
+        renderAt(300.dp, 360.dp, 1f) {
+            FuelPanel(
+                fuel = FuelUi(visible = true, alongRoute = true, stations = listOf(FuelStation(station, 500))),
+                guiding = true, onGo = {}, onAddStop = {}, onRetry = {}, onClose = {},
+                detourStation = selected.value, onSelectDetourStation = { selected.value = it },
+                onCalculateDetour = {}, locked = locked.value,
+            )
+        }
+        compose.onNodeWithText(string(R.string.map_station_distance), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.map_detour_hint)).assertIsDisplayed()
+        compose.onNodeWithText("A").performClick()
+        val calculate = compose.onNodeWithText(string(R.string.detour_calculate))
+        assertTargetAtLeast64("detour", calculate)
+        compose.runOnIdle { locked.value = true }
+        calculate.assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.fuel_add_stop)).assertDoesNotExist()
+    }
+
     private fun lineCount(node: SemanticsNodeInteraction): Int {
         val results = mutableListOf<TextLayoutResult>()
         node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)

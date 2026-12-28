@@ -13,8 +13,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** In-memory feedback for the last completed recording. Never keeps GPS points. */
+internal sealed interface TripOutcome {
+    data class Saved(val trip: Trip) : TripOutcome
+    enum class Discarded : TripOutcome { DISTANCE, MOVING_TIME, BOTH }
+}
+
 /**
- * Records rides automatically: a trip starts after a few consecutive fixes above [START_KMH] and
+ * Records rides automatically: a trip starts after [START_FIXES] consecutive fixes at or above [START_KMH] and
  * ends after [STOP_AFTER_MS] without movement. Trips too short to mean anything are discarded.
  * Points are written as they arrive, so a killed process loses at most the last fix; unfinished
  * trips are closed the next time the recorder starts.
@@ -32,6 +38,8 @@ class TripRecorder(
 
     private val _recording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = _recording
+    private val _outcome = MutableStateFlow<TripOutcome?>(null)
+    internal val outcome: StateFlow<TripOutcome?> = _outcome
 
     /** Bumped whenever the list of trips changes. */
     val version = MutableStateFlow(0)
@@ -61,6 +69,7 @@ class TripRecorder(
         throw cancelled
     } catch (_: Exception) {
         // Stop after a disk/database failure. Unfinished rows are recovered on the next start.
+        _outcome.value = null
         error.value = true
         _recording.value = false
         tripId = null
@@ -91,6 +100,7 @@ class TripRecorder(
                 val id = withContext(io) { store.startTrip(point.t).also { store.addPoint(it, point) } }
                 tripId = id
                 lastMovingAt = point.t
+                _outcome.value = null
                 _recording.value = true
             }
             return
@@ -103,7 +113,7 @@ class TripRecorder(
     private suspend fun end(id: Long, endedAt: Long) {
         tripId = null
         _recording.value = false
-        withContext(io) { finish(id, endedAt) }
+        _outcome.value = withContext(io) { finish(id, endedAt) }
         version.value++
     }
 
@@ -114,23 +124,32 @@ class TripRecorder(
     }
 
     /** Runs on [io]. Trips that are too short are discarded. */
-    private fun finish(id: Long, endedAt: Long) {
+    private fun finish(id: Long, endedAt: Long): TripOutcome {
         val all = store.points(id)
         // The minutes spent standing still before the trip was closed are not part of the ride.
         val points = all.filter { it.t <= endedAt }.ifEmpty { all }
         val stats = TripMath.compute(points)
         val started = points.firstOrNull()?.t ?: endedAt
-        if (stats.distanceM < MIN_DISTANCE_M || stats.movingMs < MIN_MOVING_MS) {
+        val shortDistance = stats.distanceM < MIN_DISTANCE_M
+        val shortMovement = stats.movingMs < MIN_MOVING_MS
+        if (shortDistance || shortMovement) {
             store.delete(id)
-            return
+            return when {
+                shortDistance && shortMovement -> TripOutcome.Discarded.BOTH
+                shortDistance -> TripOutcome.Discarded.DISTANCE
+                else -> TripOutcome.Discarded.MOVING_TIME
+            }
         }
-        store.finishTrip(id, maxOf(endedAt, started + 1), stats)
+        val end = maxOf(endedAt, started + 1)
+        store.finishTrip(id, end, stats)
+        return TripOutcome.Saved(Trip(id, started, end, stats))
     }
 
     /** Returns true only when the storage delete completed; failures keep the stored ride. */
     suspend fun delete(id: Long): Boolean = mutex.withLock {
         val deleted = storageAction { withContext(io) { store.delete(id) } }
         if (deleted) {
+            if ((_outcome.value as? TripOutcome.Saved)?.trip?.id == id) _outcome.value = null
             if (tripId == id) {
                 tripId = null
                 _recording.value = false
@@ -145,6 +164,7 @@ class TripRecorder(
     suspend fun deleteAllTrips(): Boolean = mutex.withLock {
         val deleted = storageAction { withContext(io) { store.deleteAll() } }
         if (deleted) {
+            _outcome.value = null
             tripId = null
             _recording.value = false
             startStreak = 0

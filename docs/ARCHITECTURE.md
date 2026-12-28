@@ -140,6 +140,8 @@ ProviderHttp: genel HTTP çağrılarında iptal + sağlayıcı bazlı eşzamanl�
 
 **Navigasyon.** Arama yalnız "Ara"ya basınca çalışır. `NavigationController` Nominatim sonucunu seçilen yere çevirir, Valhalla'dan rota ister, her fix'i rota üzerinde eşler ve anonsları planlar. Her istek bir `generation` taşır; eski veya iptal edilmiş cevap yok sayılır. `RideNavigation` bu oturumu süreçte tutar; ekran kapansa da başlatılmış rehberlik ve ses devam eder.
 
+**Başlatma ve hedef değişikliği.** İzin isteme ekranın sorumluluğundadır. Rota için `NavigationController.startNavigation` başlangıç kontrolleri geçince `beforeStart` üzerinden takibi ister. Elle başlatılan GPS takibi bağımsızdır. Yönlendirme sırasında onaylanan yeni hedef, rota hesaplanıp güncel konumla doğrulanınca tek durum güncellemesiyle devreye girer.
+
 **Güvenlik.** `RideSafety`, ivmeölçer ve GPS hızını `CrashDetector`'a verir; darbe, yakın zamanda sürüş ve hareketsizlik koşulları (genel araç profilinde eğim koşulu yoktur; 5,0 g darbe ve 30 km/sa hareket eşiği kullanılır) oluşursa `SosController` geri sayım başlatır, ardından kişi başına tek SMS denemesi yapar; arama açmaz. SOS varsayılan kapalıdır; kişi listesi boşsa tetikleyiciler kapanır. Kaza algılama yalnız pano görünürken veya açıkça başlatılmış yolculuk sürerken dinler. Ekran kapalıyken başlayan geri sayım kilit ekranı bildirimi, tam ekran bildirim ve uyandırma kilidiyle öne alınmaya çalışılır; FSI reddedilirse yüksek öncelikli bildirim kalır. **Bu bir güvenlik garantisi değildir:** eşikler sahada ayarlanmamıştır, gerçek SMS teslimi ve kilit ekranı/OEM davranışı garanti edilmez, yanlış alarm ve kaçırılmış olay mümkündür.
 
 **Yolculuk kaydı.** `TripRecorder` art arda üç fix en az `8 km/sa` ise kaydı başlatır, üç dakika hareket yoksa bitirir; `300 m` veya `60 sn` altındaki kayıtları siler. Noktalar geldikçe SQLite'a yazılır; süreç ölürse yarım kayıt sonraki açılışta kapatılır. Kayıt tercihi kapalıysa yalnız GPS takibi yapılır.
@@ -179,12 +181,15 @@ RideDeck/<sürüm> (+https://github.com/yigitbuyukeren/ridedeck)
 | Veri | Yer | Davranış |
 |---|---|---|
 | Tercihler | `SharedPreferences` dosyası `ridedeck` | Birim, tema, ses, rota seçenekleri, kayıtlı/son yerler, SOS kişileri, çevrimdışı bölge metadata'sı |
+| Park yeri | `SharedPreferences` içinde tek koordinat ve zaman | Yalnız elle kaydedilir. Araca rota istendiğinde hedef Valhalla’ya gönderilir. |
 | Yolculuklar | SQLite `trips.db` | `trips` ve `points` tabloları; bitmemiş kayıt sonraki açılışta kapatılır |
 | Aktif rota özeti | `SharedPreferences` içinde JSON | Hedef, kalan duraklar, seçenekler; en fazla 6 saat tazelik |
 | Rota geometrisi | `noBackupFilesDir/route_geometry_v1.json` | `AtomicFile`, boyut/şema/tazelik/kimlik denetimi; yalnız önizleme |
 | Çevrimdışı bölgeler | Prefs metadata + MapLibre yerel bölgeleri | Mevcut bölgeler korunur; yeni indirme başlatılmaz |
 
-Tüm veri cihazda kalır. `android:allowBackup="false"` olduğu için Android bulut yedeklemesi yoktur. RideDeck hesabı, senkronizasyonu veya dışa aktarma sunucusu yoktur.
+`DestinationHistory` son hedefleri ve saklama tercihini birlikte yazar. Yazma sırasını süreçteki `RideNavigation` korur. Silme haritanın kapanmasını veya geri alma süresini beklemez. Geri alınabilecek liste yalnızca açık haritanın belleğindedir.
+
+Tablodaki kayıtlar yerel depoda tutulur. Çevrimiçi özellikler kullanıldığında ilgili sorgular yukarıda belirtilen sağlayıcılara gönderilir. `android:allowBackup="false"` olduğu için Android bulut yedeklemesi yoktur. RideDeck hesabı, senkronizasyonu veya dışa aktarma sunucusu yoktur.
 
 **Süreç ölümü sonrası rota.** Kaydedilmiş rota geometrisi yalnız önizleme olarak geri gelir; rehberlik kendiliğinden başlamaz. **Başlat** yalnız taze ve hassas GPS fix'i rotanın ilk 50 m'lik ilerleme diliminde ve rota koridorundaysa açılır. Aksi hâlde **Rotayı güncelle** ile açıkça yeni rota istenir. Bu, çevrimdışı rota hesabı değildir.
 

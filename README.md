@@ -38,6 +38,14 @@ Trip history and saved places stay on the device. Map tiles, search terms, route
 > [!WARNING]
 > **SOS is experimental and off by default.** After a possible crash and a cancellable countdown, RideDeck can try to text up to three chosen contacts, including your location if available. It needs SMS permission and a working SIM. Detection and delivery are unverified in real driving. Never rely on SOS in place of emergency services.
 
+## In development
+
+The redesigned dashboard and these features are in the source tree ahead of the next release. The [0.8.0 APK](https://github.com/yigitbuyukeren/ridedeck/releases/tag/v0.8.0) predates them.
+
+- During guidance, the map expands to show the next turn and arrival details. To change destinations, stop, long-press the map and confirm your choice.
+- The dashboard distinguishes GPS tracking from trip recording. Trip history explains why a short drive was discarded.
+- Save or forget one location manually in **Settings → General → Parking spot**. Choosing **Route to car** sends that location to the routing service.
+
 ## Build from source
 
 Use JDK 17 and Android SDK Platform 37.2 as specified in the [app build file](app/build.gradle.kts). Configure the SDK in Android Studio or set `ANDROID_HOME`. The repository includes the Gradle wrapper. No map API key is needed.

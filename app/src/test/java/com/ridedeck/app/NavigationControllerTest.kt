@@ -20,8 +20,10 @@ import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
 import com.ridedeck.app.data.Routing
 import com.ridedeck.app.data.Speaker
+import com.ridedeck.app.ui.afterRidePermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -61,6 +64,7 @@ private fun straightRoute(from: GeoPoint = GeoPoint(41.0, 29.0), points: Int = 2
 
 private class FakeRouting(private val routes: ArrayDeque<Route>) : Routing {
     val requests = mutableListOf<Pair<GeoPoint, GeoPoint>>()
+    val vias = mutableListOf<List<GeoPoint>>()
     val optionsSeen = mutableListOf<RouteOptions>()
     var routeHandler: (suspend (GeoPoint, GeoPoint) -> Result<Route>)? = null
     override suspend fun route(from: GeoPoint, to: GeoPoint, options: RouteOptions): Result<Route> {
@@ -68,6 +72,10 @@ private class FakeRouting(private val routes: ArrayDeque<Route>) : Routing {
         optionsSeen += options
         routeHandler?.let { return it(from, to) }
         return Result.success(routes.removeFirstOrNull() ?: straightRoute(from))
+    }
+    override suspend fun routeVia(points: List<GeoPoint>, options: RouteOptions): Result<Route> {
+        vias += points
+        return route(points.first(), points.last(), options)
     }
     var searchResults: List<Place> = emptyList()
     var searchHandler: (suspend (String) -> Result<List<Place>>)? = null
@@ -755,6 +763,30 @@ class NavigationControllerTest {
         assertEquals(listOf(dest), chosen)
     }
 
+    @Test fun parkingRouteDoesNotCopyTheSpotIntoRecentDestinations() {
+        val chosen = mutableListOf<Place>()
+        typoNav(chosen = chosen)
+        nav.selectPlace(dest, addToRecents = false)
+        assertEquals(dest, nav.ui.value.destination)
+        assertNotNull(nav.ui.value.route)
+        assertTrue(chosen.isEmpty())
+    }
+
+    @Test fun unsafeDetourPreservesTheActiveRouteAndDestination() {
+        startGuidance()
+        drive(8)
+        val before = nav.ui.value
+        routing.routeHandler = { _, _ -> Result.success(straightRoute(start)) }
+        nav.detourVia(Place("Station", "", GeoPoint(41.03, 29.0)))
+        val after = nav.ui.value
+        assertTrue(after.navigating)
+        assertFalse(after.rerouting)
+        assertEquals(before.destination, after.destination)
+        assertEquals(before.route, after.route)
+        assertEquals(before.progressIndex, after.progressIndex)
+        assertEquals("t${R.string.route_failed}", after.error)
+    }
+
     @Test fun staleFixCannotStartARouteOrAdvanceGuidance() {
         clock += 6_000
         nav.selectPlace(dest)
@@ -779,6 +811,91 @@ class NavigationControllerTest {
         assertTrue(speaker.said.isEmpty())
         nav.startNavigation()
         assertTrue(nav.ui.value.navigating)
+    }
+
+    @Test fun confirmedReplacementKeepsGuidingUntilTheNewRouteIsReadyWithoutRestartingTheRide() {
+        nav.shutdown()
+        var starts = 0
+        nav = NavigationController(text, scope, location, speaker, routing, fuel, nowMs = { clock },
+            beforeStart = { starts++; true })
+        val ride = bindRide()
+        nav.selectPlace(dest)
+        nav.addStop(Place("Via", "", GeoPoint(41.012, 29.0)))
+        nav.startNavigation()
+        nav.detourVia(Place("Pump", "", dest.point))
+        drive(2)
+        val previous = nav.ui.value
+        val pending = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> pending.await() }
+        val next = straightRoute(previous.route!!.shape[2])
+        val replacement = Place("Other", "", next.shape.last())
+        nav.replaceDestination(replacement)
+        assertTrue(nav.ui.value.rerouting)
+        assertEquals(previous.destination, nav.ui.value.destination)
+        assertEquals(previous.route, nav.ui.value.route)
+        assertEquals(dest, nav.ui.value.finalDestination)
+        drive(3)
+        assertTrue(nav.ui.value.remainingM < previous.remainingM)
+        pending.complete(Result.success(next))
+        val ui = nav.ui.value
+        assertEquals(replacement, ui.destination)
+        assertEquals(next, ui.route)
+        assertNull(ui.finalDestination)
+        assertTrue(ui.stops.isEmpty())
+        assertTrue(ui.navigating)
+        assertFalse(ui.rerouting)
+        assertNull(ui.error)
+        assertEquals(1, starts)
+        assertTrue(keepsRideAlive)
+        assertEquals(RidePhase.ACTIVE, ride.state.value.phase)
+        drive(8)
+        assertTrue(nav.ui.value.remainingM < ui.remainingM)
+    }
+
+    @Test fun failedCancelledOrUnsafeReplacementKeepsTheOriginalRouteAndProgress() {
+        val chosen = mutableListOf<Place>()
+        typoNav(chosen = chosen)
+        startGuidance()
+        drive(8)
+        val original = nav.ui.value
+        val replacement = Place("Other", "", GeoPoint(41.03, 29.0))
+        routing.routeHandler = { _, _ -> Result.failure(IOException("offline")) }
+        nav.replaceDestination(replacement)
+        assertEquals("t${R.string.route_failed}", nav.ui.value.error)
+        routing.routeHandler = { _, _ -> throw CancellationException("cancelled") }
+        nav.replaceDestination(replacement)
+        assertFalse(nav.ui.value.rerouting)
+        routing.routeHandler = { _, _ -> Result.success(straightRoute(start)) } // Already 800 m behind.
+        nav.replaceDestination(replacement)
+        assertEquals("t${R.string.route_failed}", nav.ui.value.error)
+        assertEquals(original.route, nav.ui.value.route)
+        assertEquals(original.destination, nav.ui.value.destination)
+        assertEquals(original.remainingM, nav.ui.value.remainingM)
+        assertEquals(listOf(dest), chosen)
+        drive(10)
+        assertTrue(nav.ui.value.navigating)
+        assertTrue(nav.ui.value.remainingM < original.remainingM)
+    }
+
+    @Test fun lateReplacementCannotOverrideANewerChoiceOrReviveStoppedGuidance() {
+        startGuidance()
+        val old = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> withContext(NonCancellable) { old.await() } }
+        nav.replaceDestination(Place("Old", "", dest.point))
+        val latest = dest.copy(name = "Latest")
+        routing.routeHandler = null
+        nav.replaceDestination(latest)
+        old.complete(Result.success(straightRoute()))
+        assertEquals(latest, nav.ui.value.destination)
+        assertTrue(nav.ui.value.navigating)
+        val pending = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> withContext(NonCancellable) { pending.await() } }
+        nav.replaceDestination(dest)
+        nav.stopNavigation()
+        pending.complete(Result.success(straightRoute()))
+        assertFalse(nav.ui.value.navigating)
+        assertNull(nav.ui.value.route)
+        assertEquals(NavigationTermination.USER_CANCELLED, nav.ui.value.termination)
     }
 
     @Test fun invalidRoutingRepliesBecomeErrorsInsteadOfCrashingGuidance() {
@@ -820,6 +937,42 @@ class NavigationControllerTest {
         assertFalse(nav.ui.value.searching)
         assertTrue(nav.ui.value.results.isEmpty())
         assertEquals("New place", nav.ui.value.query)
+    }
+
+    @Test fun editingClearsVisibleResultsAndACancelledReplyCannotOverwriteTheSameQuery() {
+        routing.searchResults = listOf(dest)
+        nav.onQueryChange("Dest")
+        nav.search()
+        assertEquals(listOf(dest), nav.ui.value.results)
+        nav.onQueryChange("D")
+        assertTrue(nav.ui.value.results.isEmpty())
+        val pending = CompletableDeferred<Result<List<Place>>>()
+        routing.searchHandler = { withContext(NonCancellable) { pending.await() } }
+        nav.onQueryChange("Dest")
+        nav.search()
+        nav.onQueryChange("De")
+        nav.onQueryChange("Dest")
+        val fresh = listOf(dest.copy(name = "New result"))
+        routing.searchHandler = { Result.success(fresh) }
+        nav.search()
+        pending.complete(Result.success(listOf(dest)))
+        assertEquals(fresh, nav.ui.value.results)
+        assertNull(nav.ui.value.error)
+        assertFalse(nav.ui.value.searching)
+    }
+
+    @Test fun aLateMapAddressCannotReplaceTheStopSearchQuery() {
+        val address = CompletableDeferred<Result<Place?>>()
+        routing.reverseHandler = { address.await() }
+        nav.selectPoint(dest.point)
+        nav.onQueryChange("Stop")
+        val stop = Place("Stop", "", start)
+        routing.searchResults = listOf(stop)
+        nav.search()
+        address.complete(Result.success(dest))
+        assertEquals(dest, nav.ui.value.destination)
+        assertEquals("Stop", nav.ui.value.query)
+        assertEquals(listOf(stop), nav.ui.value.results)
     }
 
     @Test fun routePreviewCannotStartGuidanceWithAnExpiredFix() {
@@ -1378,6 +1531,13 @@ class NavigationControllerTest {
         assertFalse(nav.ui.value.navigating)
         assertEquals("t${R.string.route_stale_error}", nav.ui.value.error)
         assertEquals(1, routing.requests.size)
+        assertTrue(nav.ui.value.canRefreshPreview)
+        assertTrue(nav.refreshPreview())
+        assertFalse(nav.ui.value.canRefreshPreview)
+        assertNull(nav.ui.value.error)
+        assertFalse(nav.ui.value.navigating)
+        nav.startNavigation()
+        assertTrue(nav.ui.value.navigating)
     }
 
     @Test fun aRouteWhoseStartIsFarAwayCannotStart() {
@@ -1387,6 +1547,84 @@ class NavigationControllerTest {
         assertFalse(nav.ui.value.navigating)
         assertEquals("t${R.string.route_start_far_error}", nav.ui.value.error)
         assertEquals(1, routing.requests.size)
+    }
+
+    @Test fun rejectedStartDoesNotRequestTrackingOrStopAManualRideAndRetryClearsTheError() {
+        nav.shutdown()
+        var starts = 0
+        val requestStart = { starts++; true }
+        nav = NavigationController(text, scope, location, speaker, routing, fuel, nowMs = { clock }, beforeStart = requestStart)
+        val ride = bindRide()
+        nav.selectPlace(dest)
+        drive(10)
+        afterRidePermissions(startTracking = false, requestStart = requestStart, onStarted = nav::startNavigation)
+        assertTrue(nav.ui.value.canRefreshPreview)
+        assertEquals(0, starts)
+        assertEquals(RidePhase.ACTIVE, ride.state.value.phase)
+        assertTrue(speaker.said.isEmpty())
+        drive(0)
+        afterRidePermissions(startTracking = false, requestStart = requestStart, onStarted = nav::startNavigation)
+        assertEquals(1, starts)
+        assertTrue(nav.ui.value.navigating)
+        assertNull(nav.ui.value.error)
+        assertFalse(nav.ui.value.canRefreshPreview)
+        assertFalse(nav.refreshPreview())
+    }
+
+    @Test fun manualRideStillRequiresTrackingToStartAfterPermissions() {
+        var requests = 0
+        var started = 0
+        val requestStart = { ++requests == 2 }
+        afterRidePermissions(startTracking = true, requestStart = requestStart) { started++ }
+        assertEquals(0, started)
+        afterRidePermissions(startTracking = true, requestStart = requestStart) { started++ }
+        assertEquals(2, requests)
+        assertEquals(1, started)
+    }
+
+    @Test fun failedRefreshPreservesThePreviewAndRetryUsesCurrentFixStopsAndOptions() {
+        val stops = listOf(Place("Via", "", GeoPoint(41.01, 29.0)), Place("Via 2", "", GeoPoint(41.015, 29.0)))
+        val options = RouteOptions(avoidTolls = true)
+        nav.restoreTrip(dest, null, stops, options)
+        val initial = nav.ui.value.route
+        val moved = GeoPoint(41.001, 29.01)
+        location.value = fixAt(moved)
+        nav.startNavigation()
+        assertTrue(nav.ui.value.canRefreshPreview)
+        routing.routeHandler = { _, _ -> Result.failure(IOException("offline")) }
+        assertTrue(nav.refreshPreview())
+        assertEquals(initial, nav.ui.value.route)
+        assertEquals(dest, nav.ui.value.destination)
+        assertEquals(stops, nav.ui.value.stops)
+        assertTrue(nav.ui.value.canRefreshPreview)
+        assertEquals("t${R.string.route_failed}", nav.ui.value.error)
+        assertFalse(nav.ui.value.loading)
+        routing.routeHandler = null
+        assertTrue(nav.refreshPreview())
+        assertEquals(listOf(moved) + stops.map { it.point } + dest.point, routing.vias.last())
+        assertEquals(options, routing.optionsSeen.last())
+        assertEquals(moved, nav.ui.value.route!!.shape.first())
+        assertNull(nav.ui.value.error)
+        assertFalse(nav.ui.value.canRefreshPreview)
+        assertFalse(nav.ui.value.navigating)
+    }
+
+    @Test fun aLateRefreshCannotReplaceANewPreview() {
+        nav.selectPlace(dest)
+        drive(10)
+        nav.startNavigation()
+        val pending = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> withContext(NonCancellable) { pending.await() } }
+        assertTrue(nav.refreshPreview())
+        assertFalse(nav.refreshPreview())
+        val other = Place("New", "", GeoPoint(41.03, 29.0))
+        routing.routeHandler = null
+        nav.selectPlace(other)
+        val newPreview = nav.ui.value
+        pending.complete(Result.success(straightRoute()))
+        assertEquals(newPreview, nav.ui.value)
+        assertEquals(other, nav.ui.value.destination)
+        assertFalse(nav.ui.value.canRefreshPreview)
     }
 
     @Test fun cachedPreviewKeepsItsOwnStartRulesEvenWhenTheSavedRouteIsOld() {

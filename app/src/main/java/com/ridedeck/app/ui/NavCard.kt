@@ -23,6 +23,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,8 +74,10 @@ fun NavCard(
     onOpenMap: () -> Unit,
     onGoTo: (Place) -> Unit,
     modifier: Modifier = Modifier,
+    driving: Boolean = false,
+    onEndRoute: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(24.dp)
     // The card's static map tile follows the dashboard palette; the live mini map gets isDay below.
     val palette = LocalDeckPalette.current
     val context = LocalContext.current
@@ -86,7 +95,7 @@ fun NavCard(
             // applied inside, only the map and texts shrank and the map spilled past the rounded edge.
             .pressClickable(pressedScale = NAV_CARD_PRESS_SCALE, interactionSource = press, onClick = onOpenMap)
             .clip(shape)
-            .background(if (palette.isDay) palette.card else Color(0xFF15202B))
+            .background(palette.card)
             .border(1.dp, palette.border, shape),
     ) {
         if (guiding) {
@@ -109,47 +118,78 @@ fun NavCard(
             MapCredit(Modifier.align(Alignment.BottomEnd).padding(6.dp).testTag("nav-map-credit"))
         } else {
             MapBackdrop(palette.isDay)
-            Box(
-                Modifier.fillMaxSize().background(
-                    if (palette.isDay) {
-                        // A light wash keeps the dark title readable without washing out the route pins.
-                        Brush.verticalGradient(
-                            listOf(palette.glassTop.copy(alpha = 0.60f), Color.Transparent, palette.glassBottom.copy(alpha = 0.40f))
-                        )
-                    } else {
-                        Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color(0xCC000000)))
-                    }
-                )
-            )
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                0f to palette.card, 0.45f to palette.card.copy(alpha = 0.96f),
+                0.72f to palette.card.copy(alpha = 0.30f), 1f to Color.Transparent)))
         }
-        val narrowCard = isNarrowScreen()
-        Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            // On a narrow card the weather chip gives way.
-            if (weather != null && !narrowCard) WeatherChip(weather)
-        }
-        Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp)) {
+            val cardHeight = maxHeight
+            val cardWidth = maxWidth
+            val spacious = cardHeight >= 196.dp && cardWidth >= 310.dp
+            if (weather != null && spacious && !guiding) WeatherChip(weather, Modifier.align(Alignment.TopEnd))
             if (activeManeuver != null) {
                 val now by rememberNowMs()
                 val arrival = remember(nav.remainingS, now, timeFormat) {
                     timeFormat.format(Date(now + nav.remainingS * 1000L))
                 }
-                NavGuidedContent(
-                    icon = maneuverIcon(activeManeuver.type),
-                    distance = formatDistance(nav.distToNextM),
-                    instruction = activeManeuver.instruction.trimEnd('.'),
-                    isDay = palette.isDay,
-                    remainingDistance = formatDistance(nav.remainingM),
-                    arrival = arrival,
-                    // Leave room for the weather chip that overlays the top-right corner.
-                    maneuverModifier = Modifier.padding(end = if (weather != null && !narrowCard) 104.dp else 0.dp),
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (spacious && onEndRoute != null) {
+                    var confirm by remember(nav.destination) { mutableStateOf(false) }
+                    StopConfirmDialog(visible = confirm, onConfirm = { confirm = false; onEndRoute() },
+                        onCancel = { confirm = false })
+                    Column(Modifier.fillMaxSize().padding(bottom = 17.dp)) {
+                        Column(Modifier.weight(1f).fillMaxWidth()) {
+                            Column(Modifier.heightIn(max = cardHeight * 0.46f).verticalScroll(rememberScrollState())
+                                .testTag("nav-maneuver-scroll")) {
+                                Row(Modifier.widthIn(max = 375.dp).clip(RoundedCornerShape(18.dp))
+                                    .background(DeckColors.RouteBlue).padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Icon(maneuverIcon(activeManeuver.type), null, tint = Color.White,
+                                        modifier = Modifier.size(46.dp))
+                                    Column {
+                                        Text(formatDistance(nav.distToNextM), fontSize = cappedSp(29f, 1.35f),
+                                            fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text(activeManeuver.instruction.trimEnd('.'), fontSize = 16.sp,
+                                            lineHeight = 20.sp, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
+                            .background(Color(0xF20B1B2E)).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            GuidanceStat(R.string.panel_arrival, arrival, Modifier.weight(1f))
+                            GuidanceStat(R.string.panel_left, formatDistance(nav.remainingM), Modifier.weight(1f))
+                            if (cardWidth >= 418.dp) GuidanceStat(R.string.panel_duration,
+                                formatDuration(context, nav.remainingS), Modifier.weight(1f))
+                            PillButton(stringResource(R.string.panel_stop), Color(0xFF813241), { confirm = true },
+                                minHeight = 64.dp, horizontalPadding = 14.dp, fontSize = cappedSp(16f))
+                        }
+                    }
+                } else {
+                    NavGuidedContent(
+                        icon = maneuverIcon(activeManeuver.type),
+                        distance = formatDistance(nav.distToNextM),
+                        instruction = activeManeuver.instruction.trimEnd('.'),
+                        isDay = palette.isDay,
+                        remainingDistance = formatDistance(nav.remainingM),
+                        arrival = arrival,
+                        modifier = Modifier.fillMaxSize().padding(bottom = 14.dp),
+                    )
+                }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // The whole card opens the map; the arrow says so.
-                    Text(stringResource(R.string.nav_title) + "  ›", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.text)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.nav_title), fontSize = cappedSp(if (spacious) 19f else 16f),
+                        fontWeight = FontWeight.SemiBold, color = palette.text)
+                    if (spacious) Spacer(Modifier.weight(1f))
+                    val preview = nav.destination?.takeIf { nav.route != null }
+                    if (spacious) {
+                        Text(preview?.name ?: stringResource(if (driving) R.string.panel_no_route else R.string.panel_title),
+                            fontSize = cappedSp(if (cardWidth > 400.dp) 29f else 23f),
+                            color = palette.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.71f))
+                    }
                     // One tap from the dashboard to a route home or to work. The row is bounded rather
                     // than horizontally scrollable: at font 2 a scroll row measured the second button
                     // past the card's right edge (401.9 dp on a 380 dp card). At most two equal columns
@@ -157,27 +197,25 @@ fun NavCard(
                     val quickActions = remember(places) {
                         places.filter { it.kind != PlaceKind.FAVORITE }.take(2)
                     }
-                    if (quickActions.isEmpty()) {
-                        // Nothing saved yet: explain the two ways in instead of leaving the card blank.
-                        Text(
-                            stringResource(R.string.nav_empty_hint),
-                            fontSize = cappedSp(15f),
-                            lineHeight = cappedSp(19f),
-                            color = palette.textSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        PillButton(
-                            text = stringResource(R.string.nav_pick_on_map),
-                            color = if (palette.isDay) palette.cardHigh else Color(0x33FFFFFF),
-                            onClick = onOpenMap,
-                            modifier = Modifier.testTag("nav-pick-on-map"),
-                            textColor = palette.text,
-                            horizontalPadding = 14.dp,
-                            minHeight = 64.dp,
-                            fontSize = cappedSp(20f, maxScale = 1.2f),
-                            singleLine = true,
-                        )
+                    if (quickActions.isEmpty() || driving || preview != null) {
+                        if (spacious && cardHeight >= 222.dp && !driving && preview == null) {
+                            Text(stringResource(R.string.nav_empty_hint), fontSize = cappedSp(15f),
+                                lineHeight = cappedSp(19f), color = palette.textSecondary,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.62f))
+                        }
+                        Row(Modifier.height(64.dp).clip(RoundedCornerShape(19.dp))
+                            .background(DeckColors.RouteBlue).testTag("nav-pick-on-map")
+                            .pressClickable(onClick = onOpenMap).padding(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!driving && preview == null) Icon(Icons.Rounded.Search, null, tint = Color.White,
+                                modifier = Modifier.size(28.dp))
+                            Text(stringResource(when {
+                                preview != null -> R.string.panel_preview
+                                driving -> R.string.nav_pick_on_map
+                                else -> R.string.panel_search
+                            }), fontSize = cappedSp(18f), fontWeight = FontWeight.Bold, color = Color.White,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             quickActions.forEach { sp ->
@@ -192,7 +230,7 @@ fun NavCard(
                                 }
                                 PillButton(
                                     text = label,
-                                    color = if (palette.isDay) palette.cardHigh else Color(0x33FFFFFF),
+                                    color = palette.cardHigh,
                                     onClick = { onGoTo(sp.place) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -210,6 +248,16 @@ fun NavCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuidanceStat(label: Int, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(stringResource(label), fontSize = cappedSp(13f), color = Color(0xFFB9CEE2),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, fontSize = cappedSp(18f), fontWeight = FontWeight.Bold, color = Color.White,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -331,24 +379,30 @@ private fun MapBackdrop(day: Boolean) {
         val w = size.width
         val h = size.height
         // The static tile is not a MapLibre view; match the dashboard's day/night palette here.
-        val minor = if (day) Color(0xFFDCE4EE) else Color(0xFF1E2C3A)
-        val major = if (day) Color(0xFFC0CEDF) else Color(0xFF2B3E52)
-        val thin = 6.dp.toPx()
-        val thick = 12.dp.toPx()
-        listOf(0.18f, 0.5f, 0.82f).forEach { drawLine(minor, Offset(0f, h * it), Offset(w, h * it), thin) }
-        listOf(0.15f, 0.42f, 0.7f, 0.92f).forEach { drawLine(minor, Offset(w * it, 0f), Offset(w * it, h), thin) }
-        drawLine(major, Offset(0f, h * 0.7f), Offset(w, h * 0.3f), thick, StrokeCap.Round)
-        drawLine(major, Offset(w * 0.3f, h), Offset(w * 0.62f, 0f), thick, StrokeCap.Round)
-
-        val route = Path().apply {
-            moveTo(w * 0.5f, h * 0.62f)
-            lineTo(w * 0.5f, h * 0.5f)
-            lineTo(w * 0.7f, h * 0.5f)
-            lineTo(w * 0.7f, h * 0.2f)
+        val minor = if (day) Color(0xFFDDE8F6) else Color(0xFF1D354D)
+        val major = if (day) Color(0xFFC5D8EF) else Color(0xFF284764)
+        for (i in -1..5) {
+            val x = i * 0.21f
+            drawLine(minor, Offset(w * x, h), Offset(w * (x + 0.26f), 0f), 5.dp.toPx())
+            val y = i * 0.24f
+            drawLine(minor, Offset(0f, h * y), Offset(w, h * (y - 0.36f)), 5.dp.toPx())
         }
-        drawPath(route, DeckColors.Blue, style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(Color.White, 13.dp.toPx(), Offset(w * 0.5f, h * 0.62f))
-        drawCircle(DeckColors.Blue, 9.dp.toPx(), Offset(w * 0.5f, h * 0.62f))
-        drawCircle(DeckColors.Red, 8.dp.toPx(), Offset(w * 0.7f, h * 0.2f))
+        drawLine(major, Offset(0f, h * 0.22f), Offset(w, h * 0.82f), 10.dp.toPx())
+        drawLine(major, Offset(w * 0.45f, h), Offset(w * 0.93f, 0f), 10.dp.toPx())
+        val route = Path().apply {
+            moveTo(w * 0.64f, h * 0.77f)
+            lineTo(w * 0.73f, h * 0.58f)
+            lineTo(w * 0.85f, h * 0.54f)
+            lineTo(w * 0.91f, h * 0.31f)
+        }
+        drawPath(route, if (day) DeckColors.RouteBlue else Color(0xFF40B4FF),
+            style = Stroke(7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val start = Offset(w * 0.64f, h * 0.77f)
+        drawCircle(DeckColors.Blue.copy(alpha = 0.18f), 24.dp.toPx(), start)
+        drawCircle(Color.White, 12.dp.toPx(), start)
+        drawCircle(DeckColors.RouteBlue, 8.dp.toPx(), start)
+        val end = Offset(w * 0.91f, h * 0.31f)
+        drawCircle(Color.White, 10.dp.toPx(), end)
+        drawCircle(Color(0xFFEC4052), 7.dp.toPx(), end)
     }
 }

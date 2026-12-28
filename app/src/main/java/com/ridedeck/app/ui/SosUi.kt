@@ -433,6 +433,14 @@ fun SosSettingsCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(stringResource(R.string.sos_title), fontSize = 20.sp, color = palette.text, fontWeight = FontWeight.SemiBold)
+        val setupLabel = when {
+            contacts.isEmpty() -> R.string.sos_err_no_contacts
+            !smsOk -> R.string.sos_err_no_permission
+            !ready -> R.string.sos_err_no_sim
+            else -> R.string.panel_sos_setup
+        }
+        Text(stringResource(setupLabel), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+            color = if (ready) successColor(palette) else warningColor(palette))
         Text(stringResource(R.string.sos_desc), fontSize = 15.sp, color = palette.muted)
         contacts.forEach { c ->
             Row(verticalAlignment = Alignment.CenterVertically) {

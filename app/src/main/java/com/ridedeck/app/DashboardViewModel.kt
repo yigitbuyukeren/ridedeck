@@ -12,7 +12,6 @@ import com.ridedeck.app.data.SavedPlace
 import com.ridedeck.app.data.DashCard
 import com.ridedeck.app.data.DashLayout
 import com.ridedeck.app.data.PinnedApps
-import com.ridedeck.app.data.RecentPlaces
 import com.ridedeck.app.data.SavedPlaces
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -189,16 +188,20 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     val places = rideTracking.places
 
     /** Destinations the driver chose lately (this phone only); empty and not recorded while the history is off. */
-    val recents = navigation.recents
+    val recents = navigation.history.places
+    val recentsOn = navigation.history.recording
+    val recentsWriteFailed = navigation.history.writeFailed
 
     fun clearRecents() {
-        recents.value = emptyList()
-        Prefs.setRecentPlaces(getApplication(), RecentPlaces.toJson(emptyList()))
+        if (!gps.value.inputLocked) navigation.history.clear()
+    }
+
+    fun undoClearRecents(previous: List<Place>) {
+        if (!gps.value.inputLocked) navigation.history.undo(previous)
     }
 
     fun setRecentsOn(on: Boolean) {
-        Prefs.setRecentPlacesOn(getApplication(), on)
-        if (!on) clearRecents()
+        if (!gps.value.inputLocked) navigation.history.setEnabled(on)
     }
 
     fun savePlace(kind: PlaceKind, place: Place) = updatePlaces(SavedPlaces.put(places.value, SavedPlace(kind, place)))

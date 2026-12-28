@@ -17,7 +17,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.ridedeck.app.data.GaugeScale
 import com.ridedeck.app.data.SpeedSmoother
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +74,10 @@ fun SpeedCard(
     speedProvider: () -> Double? = { gps.speedKmh.toDouble() },
     /** Hot or low battery: the dial updates at about 15 frames a second instead of every frame. */
     lowPower: Boolean = false,
+    tracking: Boolean = false,
+    recording: Boolean = false,
+    recordTrips: Boolean = true,
+    permissionLabel: String? = null,
     onClick: () -> Unit = {},
 ) {
     // One short display transition follows each measured target; recovery starts at the new speed.
@@ -113,13 +120,18 @@ fun SpeedCard(
     var showDebug by remember { mutableStateOf(false) }
     // The upright phone leaves a short, wide card: slimmer ring and margin give the labels and the number more room.
     val narrow = isNarrowScreen()
-    val ringPad = if (narrow) 12.dp else 20.dp
-    val ringStroke = if (narrow) 22.dp else 26.dp
+    val ringPad = if (narrow) 8.dp else 12.dp
+    val ringStroke = if (narrow) 9.dp else 12.dp
     // Over-limit is spoken as a state and shown as a small label beside the unit, never colour alone.
     val over = !unknown && SpeedLimitMath.isOver(gps.speedKmh, limit)
     val overLabel = stringResource(R.string.speed_over_label)
     val overState = stringResource(R.string.speed_over_state)
-    val tripsHint = stringResource(R.string.speed_trips_hint)
+    val tripsHint = stringResource(when {
+        recording -> R.string.panel_recording
+        tracking && !recordTrips -> R.string.panel_tracking_only
+        tracking -> R.string.panel_tracking
+        else -> R.string.speed_trips_hint
+    })
     val tripsAction = stringResource(R.string.speed_trips_action)
     BoxWithConstraints(
         modifier = modifier.card()
@@ -127,102 +139,119 @@ fun SpeedCard(
             .clickable(onClickLabel = tripsAction, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val density = LocalDensity.current
-        val effScale = density.fontScale.coerceAtMost(1.15f)
-        val labelHeightDp = with(density) { (labelLayouts.firstOrNull()?.size?.height ?: 0).toDp().value }
-        val speedText = if (unknown) "--" else Units.speed(digit).toString()
         val needsPill = !gps.hasFix && !locationGranted
-        val fit = GaugeFit.fit(
-            cardHeight = maxHeight.value, cardWidth = maxWidth.value,
-            padding = ringPad.value, stroke = ringStroke.value, labelHeight = labelHeightDp,
-            fontScale = effScale, digits = speedText.length,
-            belowNominal = if (needsPill) 100f else if (unknown) 58f else 68f, baseSp = 92f,
-        )
-        Canvas(
-            modifier = Modifier.fillMaxHeight().aspectRatio(1f).padding(ringPad)
-        ) {
-            val stroke = ringStroke.toPx()
-            val inset = stroke / 2
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            val topLeft = Offset(inset, inset)
-            // The day card is light: the amber/red arc uses the readable day variants, while night keeps
-            // the bright accents. Blue already clears the 3:1 graphical-object threshold on both.
-            val arcWarm = if (palette.isDay) warningColor(palette) else DeckColors.Orange
-            val arcHot = if (palette.isDay) dangerColor(palette) else DeckColors.Red
-            val progressColor = when {
-                fraction < 0.4f -> lerp(DeckColors.Cyan, DeckColors.Blue, fraction / 0.4f)
-                fraction < 0.65f -> lerp(DeckColors.Blue, arcWarm, (fraction - 0.4f) / 0.25f)
-                else -> lerp(arcWarm, arcHot, ((fraction - 0.65f) / 0.25f).coerceAtMost(1f))
-            }
-            // Ticks and numbers sit just inside the track; they never change, so they cost nothing per frame beyond the draw.
-            val centre = Offset(size.width / 2, size.height / 2)
-            val trackInner = size.width / 2 - stroke
-            fun at(f: Float, radius: Float): Offset {
-                val a = Math.toRadians((150.0 + 240.0 * f))
-                return Offset(centre.x + radius * Math.cos(a).toFloat(), centre.y + radius * Math.sin(a).toFloat())
-            }
-            minorTicks.forEach { f -> drawLine(tickColor.copy(alpha = 0.6f), at(f, trackInner - 3.dp.toPx()), at(f, trackInner - 8.dp.toPx()), 1.5.dp.toPx()) }
-            labels.forEachIndexed { i, l ->
-                drawLine(tickColor, at(l.fraction, trackInner - 3.dp.toPx()), at(l.fraction, trackInner - 12.dp.toPx()), 2.dp.toPx())
-                val layout = labelLayouts[i]
-                val p = at(l.fraction, trackInner - 12.dp.toPx() - layout.size.height / 2f - 4.dp.toPx())
-                drawText(layout, topLeft = Offset(p.x - layout.size.width / 2f, p.y - layout.size.height / 2f))
-            }
-            rotate(150f) {
-                drawArc(trackColor, 0f, 240f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                if (fraction > 0.004f) {
-                    drawArc(progressColor, 0f, 240f * fraction, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+        val short = maxHeight < 290.dp
+        val compact = short || maxWidth < 250.dp
+        Column(Modifier.fillMaxSize().padding(vertical = if (short) 4.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!short) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 30.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (!unknown) {
+                    GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = !showDebug })
+                } else {
+                    Text(stringResource(if (needsPill) R.string.speed_location_needed
+                        else if (hadSpeed) R.string.gps_lost else R.string.gps_waiting),
+                        color = warningColor(palette), fontSize = cappedSp(14f), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
+                if (!tracking && !recording && !compact && !showDebug) Text(tripsHint,
+                    color = palette.muted, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium, maxLines = 1)
             }
-        }
-        // Centred like before when it fits; otherwise it starts right below the scale labels and shrinks to fit.
-        val columnModifier = if (fit.topFromCentre == null) Modifier else
-            Modifier.align(Alignment.TopCenter).padding(top = (maxHeight.value / 2 + fit.topFromCentre).coerceAtLeast(0f).dp)
-        Column(columnModifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                speedText,
-                fontSize = cappedSp(fit.sp),
-                lineHeight = (fit.sp * GaugeFit.LINE).let { if (fit.sp < 92f) cappedSp(it) else androidx.compose.ui.unit.TextUnit.Unspecified },
-                fontWeight = FontWeight.Bold,
-                color = if (unknown) palette.muted else if (SpeedLimitMath.isOver(gps.speedKmh, limit)) dangerColor(palette) else palette.text,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(22f), color = palette.muted, fontWeight = FontWeight.Medium)
-                if (over) {
-                    Text(
-                        overLabel,
-                        fontSize = cappedSp(14f),
-                        fontWeight = FontWeight.Bold,
-                        color = dangerColor(palette),
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
-            if (!gps.hasFix && !locationGranted) {
-                Text(stringResource(R.string.speed_location_needed), fontSize = cappedSp(16f), color = warningColor(palette), modifier = Modifier.padding(top = 8.dp))
-                PillButton(
-                    stringResource(R.string.action_allow), DeckColors.Blue, onGrantLocation,
-                    Modifier.padding(top = 8.dp), minHeight = 56.dp, fontSize = 17.sp, horizontalPadding = 20.dp, singleLine = true,
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val density = LocalDensity.current
+                val effScale = density.fontScale.coerceAtMost(1.15f)
+                val labelHeightDp = with(density) { (labelLayouts.firstOrNull()?.size?.height ?: 0).toDp().value }
+                val speedText = if (unknown) "--" else Units.speed(digit).toString()
+                val fit = GaugeFit.fit(
+                    cardHeight = maxHeight.value, cardWidth = maxWidth.value,
+                    padding = ringPad.value, stroke = ringStroke.value, labelHeight = labelHeightDp,
+                    fontScale = effScale, digits = speedText.length,
+                    belowNominal = 30f, baseSp = 92f,
                 )
-            } else if (unknown) {
-                Text(stringResource(if (hadSpeed) R.string.gps_lost else R.string.gps_waiting), fontSize = cappedSp(16f), color = warningColor(palette), modifier = Modifier.padding(top = 8.dp))
-            } else {
-                GpsInfo(gps, showDebug, { showDebug = !showDebug }, Modifier.padding(top = 10.dp))
+                if (minOf(maxHeight, maxWidth) >= 130.dp) Canvas(
+                    modifier = Modifier.fillMaxHeight().aspectRatio(1f).padding(ringPad)
+                ) {
+                    val stroke = ringStroke.toPx()
+                    val inset = stroke / 2
+                    val arcSize = Size(size.width - stroke, size.height - stroke)
+                    val topLeft = Offset(inset, inset)
+                    // The day card is light: the amber/red arc uses the readable day variants, while night keeps
+                    // the bright accents. Blue already clears the 3:1 graphical-object threshold on both.
+                    val arcWarm = if (palette.isDay) warningColor(palette) else DeckColors.Orange
+                    val arcHot = if (palette.isDay) dangerColor(palette) else DeckColors.Red
+                    val progressColor = when {
+                        fraction < 0.4f -> lerp(if (palette.isDay) DeckColors.RouteBlue else DeckColors.Cyan, DeckColors.Blue, fraction / 0.4f)
+                        fraction < 0.65f -> lerp(DeckColors.Blue, arcWarm, (fraction - 0.4f) / 0.25f)
+                        else -> lerp(arcWarm, arcHot, ((fraction - 0.65f) / 0.25f).coerceAtMost(1f))
+                    }
+                    // Ticks and numbers sit just inside the track; they never change, so they cost nothing per frame beyond the draw.
+                    val centre = Offset(size.width / 2, size.height / 2)
+                    val trackInner = size.width / 2 - stroke
+                    fun at(f: Float, radius: Float): Offset {
+                        val a = Math.toRadians((150.0 + 240.0 * f))
+                        return Offset(centre.x + radius * Math.cos(a).toFloat(), centre.y + radius * Math.sin(a).toFloat())
+                    }
+                    if (size.width >= 208.dp.toPx()) minorTicks.forEach { f -> drawLine(tickColor.copy(alpha = 0.6f), at(f, trackInner - 3.dp.toPx()), at(f, trackInner - 8.dp.toPx()), 1.5.dp.toPx()) }
+                    if (size.width >= 208.dp.toPx()) labels.forEachIndexed { i, l ->
+                        drawLine(tickColor, at(l.fraction, trackInner - 3.dp.toPx()), at(l.fraction, trackInner - 12.dp.toPx()), 2.dp.toPx())
+                        val layout = labelLayouts[i]
+                        val p = at(l.fraction, trackInner - 12.dp.toPx() - layout.size.height / 2f - 4.dp.toPx())
+                        drawText(layout, topLeft = Offset(p.x - layout.size.width / 2f, p.y - layout.size.height / 2f))
+                    }
+                    rotate(150f) {
+                        drawArc(trackColor, 0f, 240f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                        if (fraction > 0.004f) {
+                            drawArc(progressColor, 0f, 240f * fraction, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                        }
+                    }
+                }
+                // Centred like before when it fits; otherwise it starts right below the scale labels and shrinks to fit.
+                val columnModifier = if (fit.topFromCentre == null) Modifier else
+                    Modifier.align(Alignment.TopCenter).padding(top = (maxHeight.value / 2 + fit.topFromCentre).coerceAtLeast(0f).dp)
+                Column(columnModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        speedText,
+                        fontSize = cappedSp(fit.sp),
+                        lineHeight = (fit.sp * GaugeFit.LINE).let { if (fit.sp < 92f) cappedSp(it) else androidx.compose.ui.unit.TextUnit.Unspecified },
+                        fontWeight = FontWeight.Bold,
+                        color = if (unknown) palette.muted else if (SpeedLimitMath.isOver(gps.speedKmh, limit)) dangerColor(palette) else palette.text,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(22f), color = palette.muted, fontWeight = FontWeight.Medium)
+                        if (over) {
+                            Text(
+                                overLabel,
+                                fontSize = cappedSp(14f),
+                                fontWeight = FontWeight.Bold,
+                                color = dangerColor(palette),
+                                maxLines = 1,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
-        }
-        if (onSos != null) SosButton(onSos, Modifier.align(Alignment.BottomStart).padding(16.dp))
-        Column(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalAlignment = Alignment.End) {
-            // The card opens the trip history; the corner says so without competing with the limit sign.
-            Text(
-                tripsHint,
-                fontSize = cappedSp(13f),
-                fontWeight = FontWeight.Medium,
-                color = palette.muted,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (limit != null) SpeedLimitSign(limit, Modifier.padding(top = 8.dp), size = 76.dp)
+            val controls = onSos != null || limit != null || needsPill && !gps.inputLocked || tracking || recording || compact
+            if (controls) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (onSos != null) SosButton(onSos)
+                    if (needsPill && !gps.inputLocked) {
+                        PillButton(permissionLabel ?: stringResource(R.string.panel_allow), DeckColors.RouteBlue,
+                            onGrantLocation, Modifier.weight(1f), minHeight = 64.dp, fontSize = cappedSp(16f),
+                            horizontalPadding = 8.dp)
+                    } else {
+                        Text(if (short && unknown) stringResource(if (hadSpeed) R.string.gps_lost else R.string.gps_waiting)
+                            else tripsHint,
+                            fontSize = cappedSp(if (compact) 13f else 15f), lineHeight = cappedSp(18f),
+                            color = if (recording || tracking) successColor(palette) else palette.textSecondary,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
+                    }
+                    if (limit != null && !needsPill) SpeedLimitSign(limit, size = 64.dp)
+                }
+            }
         }
     }
 }
@@ -246,7 +275,7 @@ private fun GpsInfo(gps: GpsUi, showDebug: Boolean, onToggleDebug: () -> Unit, m
             modifier = Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { onToggleDebug() }) },
         ) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-            Text(stringResource(label), fontSize = cappedSp(17f), fontWeight = FontWeight.Medium, color = muted, maxLines = 1)
+            Text(stringResource(label), fontSize = cappedSp(14f), fontWeight = FontWeight.Medium, color = muted, maxLines = 1)
         }
     }
     if (showDebug) {

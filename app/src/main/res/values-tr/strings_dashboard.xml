@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_music">Müziği bağla</string>
+    <string name="panel_music_hint">Bildirim erişimiyle oynatmayı kontrol et</string>
+    <string name="panel_park_setup">Kuruluma park edince devam et.</string>
+    <string name="panel_tracking">Takip açık</string>
+    <string name="panel_recording">Kaydediliyor</string>
+    <string name="panel_tracking_only">Takip açık · kayıt kapalı</string>
+    <string name="panel_allow">Konuma izin ver</string>
+    <string name="panel_title">Nereye gidelim?</string>
+    <string name="panel_search">Hedef seç</string>
+    <string name="panel_no_route">Rota seçilmedi</string>
+    <string name="panel_preview">Rotayı gör</string>
+    <string name="panel_stop">Rotayı bitir</string>
+    <string name="panel_arrival">Varış</string>
+    <string name="panel_left">Kalan</string>
+    <string name="panel_duration">Süre</string>
+    <string name="panel_settings_all">Tüm ayarlar</string>
+    <string name="panel_sos_setup">Kurulum tamam · mesaj teslimi garanti edilmez</string>
+    <string name="park_title">Park yerim</string>
+    <string name="park_help">Bulunduğun noktayı yalnızca bu cihazda sakla. Yeni kayıt eskisinin yerini alır.</string>
+    <string name="park_save">Burayı kaydet</string>
+    <string name="park_update">Güncelle</string>
+    <string name="park_remove">Park yerini sil</string>
+    <string name="park_need_gps">Kaydetmek için güncel GPS konumu gerekiyor.</string>
+    <string name="park_distance">Kuş uçuşu · %1$s</string>
+    <string name="park_saved">Bu cihazda kayıtlı · %1$s</string>
+    <string name="park_open">Araca rota</string>
+    <string name="park_readonly">Araca rota çizmek için önce yönlendirmeyi bitir.</string>
+    <string name="park_delete_question">Park yeri silinsin mi?</string>
+    <string name="park_local_only">Kayıtlı hedef yalnızca rota istediğinde rota servisine gönderilir.</string>
+    <string name="park_nearby">Park yerine çok yakınsın.</string>
+    <string name="recents_write_failure">Son hedeflerdeki değişiklikler kaydedilemedi. Cihazdaki boş alanı kontrol et.</string>
+</resources>
