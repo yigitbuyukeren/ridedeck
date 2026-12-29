@@ -339,6 +339,13 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 Dock(
                     battery = battery,
                     driving = settingsLocked,
+                    extra = {
+                        if (com.ridedeck.app.BuildConfig.DEBUG && !rideState.running && !navUi.navigating &&
+                            !navUi.loading && navUi.finalDestination == null && callState.phase == CallPhase.IDLE &&
+                            sosUi.phase == SosPhase.IDLE && !showSettings && !showTrips && !showPermIntro &&
+                            !readinessUi.open && !showPhone && !showNowPlaying
+                        ) SimulationTile(navUi, isDay, lowPower)
+                    },
                     onNavigation = { showMap = !showMap; showNowPlaying = false; showPhone = false; showSettings = false },
                     onMusic = {
                         if (needsMediaSetup && vm.gps.value.inputLocked) {

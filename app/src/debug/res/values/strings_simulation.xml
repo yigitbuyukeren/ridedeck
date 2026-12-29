@@ -1,0 +1,12 @@
+<resources>
+    <string name="sim_demo">Demo</string>
+    <string name="sim_demo_hint">Play sample drive in İzmir</string>
+    <string name="sim_preview_hint">Simulate this route</string>
+    <string name="sim_label">Simulation</string>
+    <string name="sim_end">End demo</string>
+    <string name="sim_finish">You have arrived</string>
+    <string name="sim_left">Turn left</string>
+    <string name="sim_right">Turn right</string>
+    <string name="sim_distance">%1$s remaining</string>
+    <string name="sim_sample">İzmir · Alsancak</string>
+</resources>

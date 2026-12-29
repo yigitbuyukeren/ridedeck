@@ -6,6 +6,16 @@ RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi
 
 > **English quick start:** use JDK 17 and Android SDK 36, set `sdk.dir` in `local.properties`, then run `./gradlew testDebugUnitTest assembleDebug`. See the English quick start in [CONTRIBUTING.md](../CONTRIBUTING.md) for the PR workflow.
 
+## Evde sesli navigasyon denemesi
+
+`./gradlew -PrdSimulation=true assembleDebug` ayrı uygulama kimliğiyle **RideDeck Sim** (`com.ridedeck.app.simulasyon`) üretir. Normal debug ve release sürümlerinde Demo düğmesi görünmez.
+
+1. İlk ekranda **Şimdilik geç** seçilebilir. Navigasyon simgesinin altındaki **Demo** İzmir Alsancak’ta yaklaşık 84 saniyelik bir sürüş başlatır. Hazır rotanın hesabı ve Türkçe Kore kayıtları cihazdadır. Harita altlığı için internet gerekebilir.
+2. Kendi rotanı denemek için haritada hedef seç. Rota önizlemesi açıkken **Başlat** yerine **Demo** düğmesine dokun. Gerçek önizlemeyi oluşturmak için kullanılabilir bir başlangıç konumu ve rota servisi gerekir.
+3. **Demoyu bitir**, geri tuşu veya uygulamayı arka plana almak denemeyi kapatır. Sanal konumlar gerçek GPS akışına, yolculuk kaydına ve SOS’a aktarılmaz. Gerçek sürüş, görüşme ve SOS sırasında demo açılmaz.
+
+Deneme sırasında yaklaşık 50 km/sa hızla rota geometrisi izlenir. Ekran ve Kore anonsları aynı sanal konumu kullanır. Test rotası Valhalla ile hesaplanmış OpenStreetMap verisidir (© [OpenStreetMap katkıda bulunanlar](https://www.openstreetmap.org/copyright), ODbL). Simülasyon konum alıcısı veya gerçek araç testi yerine geçmez.
+
 ## 1. Gereksinimler
 
 | Araç | Sürüm / not |

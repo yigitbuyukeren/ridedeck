@@ -17,6 +17,7 @@ val keystoreProps: Properties? = rootProject.file("keystore.properties").takeIf 
 //   ./gradlew connectedDebugAndroidTest -PrdOrchestrator=true \
 //     -Pandroid.testInstrumentationRunnerArguments.clearPackageData=true
 val useOrchestrator = providers.gradleProperty("rdOrchestrator").orNull?.toBoolean() == true
+val simulationBuild = providers.gradleProperty("rdSimulation").orNull?.toBoolean() == true
 
 android {
     namespace = "com.ridedeck.app"
@@ -45,6 +46,11 @@ android {
 
     buildTypes {
         debug {
+            buildConfigField("boolean", "SIMULATION", simulationBuild.toString())
+            if (simulationBuild) {
+                applicationIdSuffix = ".simulasyon"
+                versionNameSuffix = "-sim"
+            }
             // x86_64 lets the instrumentation suite run on the standard GitHub-hosted
             // x86_64 emulator; release stays ARM-only to keep the shipped APK small.
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
@@ -62,6 +68,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    if (simulationBuild) sourceSets.getByName("debug").res.srcDir("src/simulation/res")
 
     buildFeatures {
         compose = true

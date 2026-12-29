@@ -1,0 +1,12 @@
+<resources>
+    <string name="sim_demo">Demo</string>
+    <string name="sim_demo_hint">İzmir’de örnek sürüşü başlat</string>
+    <string name="sim_preview_hint">Bu rotayı simüle et</string>
+    <string name="sim_label">Simülasyon</string>
+    <string name="sim_end">Demoyu bitir</string>
+    <string name="sim_finish">Hedefinize ulaştınız</string>
+    <string name="sim_left">Sola dönün</string>
+    <string name="sim_right">Sağa dönün</string>
+    <string name="sim_distance">%1$s kaldı</string>
+    <string name="sim_sample">İzmir · Alsancak</string>
+</resources>

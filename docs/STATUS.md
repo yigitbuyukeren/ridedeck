@@ -12,6 +12,10 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-30 — RideDeck Sim (ayrı deneme APK’sı)
+
+[İsteğe bağlı test derlemesinde](DEVELOPMENT.md#evde-sesli-navigasyon-denemesi) hazır İzmir rotası ve seçilen rota önizlemesi Kore sesiyle oynatılabilir. Android 15 API 35 emülatöründe konum izni olmadan demo, ilerleme, varış ve kapatma kontrol edildi. Seçili rota önizlemesi ve gerçek yolculuktan ayrılması için `SimulationTileTest`, ses çıkışı için `KorePlaybackTest` geçti.
+
 ## 2026-12-30 — Türkçe navigasyon sesi (henüz yayımlanmadı)
 
 [79 Kore kaydı](VOICE-TR.md) Türkçe yönlendirme için uygulamaya eklendi. Kayıtlar 24 kHz mono PCM, toplam 5.883.870 bayt. Seslendirme için ağ bağlantısı gerekmez. Cadde ve sokak adları sesli komutlara girmez. RideDeck API 35 emülatöründe ayrı test kimliğiyle çalışan `KorePlaybackTest` mesafe ve dönüş kaydının Android AudioTrack üzerinde tamamlandığını doğruladı. Fiziksel araç ve Bluetooth çıkışı bu testin kapsamı dışındadır.
