@@ -1,5 +1,21 @@
 package com.ridedeck.app.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.em
+import com.ridedeck.app.data.LiveTripStats
 import com.ridedeck.app.util.Units
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.LaunchedEffect
@@ -34,11 +50,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,14 +62,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ridedeck.app.GpsUi
 import com.ridedeck.app.R
 
@@ -116,6 +127,7 @@ fun SpeedCard(
     permissionLabel: String? = null,
     mapFallback: MapFallback? = null,
     onClick: () -> Unit = {},
+    liveTrip: LiveTripStats? = null,
 ) {
     // Poll the provider even at rest so a stale fix disappears as soon as its hold expires.
     val smoother = remember { SpeedSmoother() }
@@ -138,14 +150,17 @@ fun SpeedCard(
         }
     }
     val palette = LocalDeckPalette.current
-    val trackColor = palette.track
+    val shape = RoundedCornerShape(28.dp)
+    val surface = if (palette.isDay) listOf(palette.card, palette.cardHigh)
+        else listOf(Color(0xFF202E48), Color(0xFF131C2B), Color(0xFF10151E))
+    val track = if (palette.isDay) listOf(Color(0xFFB0C2D8), Color(0xFF91A5BE))
+        else listOf(Color(0xFF647692), Color(0xFF34435B))
     val miles = Units.miles
     val labels = remember(maxKmh, miles) { GaugeScale.labels(maxKmh, miles) }
-    val minorTicks = remember(maxKmh, miles) { GaugeScale.minorTicks(maxKmh, miles) }
     val textMeasurer = rememberTextMeasurer()
-    val labelSize = cappedSp(12f)
-    val tickColor = palette.muted
-    val labelLayouts = remember(labels, labelSize, tickColor) {
+    val labelSize = cappedSp(13f)
+    val tickColor = if (palette.isDay) palette.muted else Color(0xFFCFDCEF)
+    val labelLayouts = remember(labels, labelSize, tickColor, textMeasurer) {
         labels.map { textMeasurer.measure(it.text, TextStyle(fontSize = labelSize, color = tickColor, fontWeight = FontWeight.Medium)) }
     }
     var showDebug by remember { mutableStateOf(false) }
@@ -153,15 +168,15 @@ fun SpeedCard(
     val over = !unknown && SpeedLimitMath.isOver(gps.speedKmh, limit)
     val overLabel = stringResource(R.string.speed_over_label)
     val overState = stringResource(R.string.speed_over_state)
-    val tripsHint = stringResource(when {
+    val status = when {
         recording -> R.string.panel_recording
         tracking && !recordTrips -> R.string.panel_tracking_only
         tracking -> R.string.panel_tracking
-        else -> R.string.speed_trips_hint
-    })
+        else -> null
+    }
     val tripsAction = stringResource(R.string.speed_trips_action)
     BoxWithConstraints(
-        modifier = modifier.card()
+        modifier = modifier.clip(shape).background(Brush.verticalGradient(surface)).border(1.dp, palette.border, shape)
             .semantics { if (over) stateDescription = overState }
             .clickable(onClickLabel = tripsAction, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -175,132 +190,182 @@ fun SpeedCard(
             hadSpeed -> R.string.gps_lost
             else -> R.string.gps_waiting
         }
-        val short = maxHeight < 290.dp
-        val compact = short || maxWidth < 250.dp
-        val controls = onSos != null || limit != null || needsPill && !gps.inputLocked || tracking || recording || compact
-        // A short message can sit under the unit. Longer permission and signal warnings need the full header.
-        val gpsUnderSpeed = !unknown && !compact && !showDebug && maxHeight >= 340.dp && maxWidth >= 300.dp &&
-            onSos == null && limit == null
-        Column(Modifier.fillMaxSize().padding(vertical = if (short) 4.dp else 10.dp),
+        val compact = maxHeight < 320.dp || maxWidth < 270.dp
+        val askPermission = needsPill && !gps.inputLocked
+        val stats = liveTrip?.takeIf { recording && recordTrips && !askPermission }
+        val hasControls = onSos != null || limit != null && !needsPill
+        // The safety controls keep their bottom positions even when the trip starts or ends.
+        val stackStats = stats != null && hasControls && maxWidth < 440.dp && maxHeight >= 300.dp
+        Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 8.dp else 14.dp,
+            vertical = if (compact) 5.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!short && !gpsUnderSpeed) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 30.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (!unknown) {
-                    GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = !showDebug })
-                } else {
-                    Text(stringResource(locationLabel),
-                        color = if (locationLabel == R.string.location_ready) palette.muted else warningColor(palette), fontSize = cappedSp(14f), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // Only the top 240 degrees are drawn. Fit that visible part, not the full circle.
+                val diameter = minOf(maxWidth * 0.97f, maxHeight * 1.16f)
+                val centreY = maxHeight / 2 + diameter * 0.10f
+                val numbered = diameter >= 230.dp
+                val fullDial = diameter >= 165.dp
+                if (fullDial) Canvas(Modifier.fillMaxSize()) {
+                    val d = diameter.toPx()
+                    val centre = Offset(size.width / 2, centreY.toPx())
+                    val stroke = d * 0.067f
+                    val radius = (d - stroke) / 2
+                    val arcSize = Size(radius * 2, radius * 2)
+                    val topLeft = Offset(centre.x - radius, centre.y - radius)
+                    val arcStroke = Stroke(stroke, cap = StrokeCap.Round)
+                    drawArc(Brush.verticalGradient(track), 150f, 240f, false, topLeft, arcSize, style = arcStroke)
+                    if (fraction > 0.004f) {
+                        val blue = if (palette.isDay) DeckColors.RouteBlue else Color(0xFF569FFF)
+                        val warm = warningColor(palette)
+                        val progressColor = when {
+                            fraction < 0.4f -> blue
+                            fraction < 0.65f -> lerp(blue, warm, (fraction - 0.4f) / 0.25f)
+                            else -> lerp(warm, dangerColor(palette), ((fraction - 0.65f) / 0.25f).coerceAtMost(1f))
+                        }
+                        drawArc(progressColor, 150f, 240f * fraction, false, topLeft, arcSize, style = arcStroke)
+                    }
+                    fun at(f: Float, r: Float): Offset {
+                        val a = Math.toRadians(150.0 + 240.0 * f)
+                        return Offset(centre.x + d * r * Math.cos(a).toFloat(), centre.y + d * r * Math.sin(a).toFloat())
+                    }
+                    labels.forEachIndexed { index, label ->
+                        val f = label.fraction
+                        drawLine(tickColor, at(f, 0.418f), at(f, 0.384f), d * 0.008f, StrokeCap.Round)
+                        val next = labels.getOrNull(index + 1)
+                        if (next != null) for (i in 1..3) {
+                            val minor = f + (next.fraction - f) * i / 4
+                            val middle = i == 2
+                            drawLine(tickColor.copy(alpha = if (middle) 0.76f else 0.46f),
+                                at(minor, 0.418f), at(minor, if (middle) 0.393f else 0.406f),
+                                d * 0.005f, StrokeCap.Round)
+                        }
+                        if (numbered) {
+                            val layout = labelLayouts[index]
+                            val point = at(f, 0.332f)
+                            drawText(layout, topLeft = Offset(point.x - layout.size.width / 2f, point.y - layout.size.height / 2f))
+                        }
+                    }
                 }
-                if (!controls && !showDebug) Text(tripsHint,
-                    color = palette.muted, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium, maxLines = 1)
-            }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                // Keep a broad, round-ended dial, thinning it only when the controls leave little space.
-                val diameter = minOf(maxHeight, maxWidth)
-                val ringPad = if (diameter >= 300.dp) 16.dp else 9.dp
-                val ringStroke = (diameter * 0.076f).coerceIn(10.dp, 26.dp)
-                val density = LocalDensity.current
-                val effScale = density.fontScale.coerceAtMost(1.15f)
-                val labelHeightDp = with(density) { (labelLayouts.firstOrNull()?.size?.height ?: 0).toDp().value }
                 val speedText = if (unknown) "--" else Units.speed(digit).toString()
-                val fit = GaugeFit.fit(
-                    cardHeight = maxHeight.value, cardWidth = maxWidth.value,
-                    padding = ringPad.value, stroke = ringStroke.value, labelHeight = labelHeightDp,
-                    fontScale = effScale, digits = speedText.length,
-                    belowNominal = if (gpsUnderSpeed) 66f else 30f, baseSp = 92f,
-                )
-                if (diameter >= 130.dp) Canvas(
-                    modifier = Modifier.fillMaxHeight().aspectRatio(1f).padding(ringPad)
-                ) {
-                    val stroke = ringStroke.toPx()
-                    val inset = stroke / 2
-                    val arcSize = Size(size.width - stroke, size.height - stroke)
-                    val topLeft = Offset(inset, inset)
-                    // The day card is light: the amber/red arc uses the readable day variants, while night keeps
-                    // the bright accents. Blue already clears the 3:1 graphical-object threshold on both.
-                    val arcWarm = if (palette.isDay) warningColor(palette) else DeckColors.Orange
-                    val arcHot = if (palette.isDay) dangerColor(palette) else DeckColors.Red
-                    val progressColor = when {
-                        fraction < 0.4f -> lerp(if (palette.isDay) DeckColors.RouteBlue else DeckColors.Cyan, DeckColors.Blue, fraction / 0.4f)
-                        fraction < 0.65f -> lerp(DeckColors.Blue, arcWarm, (fraction - 0.4f) / 0.25f)
-                        else -> lerp(arcWarm, arcHot, ((fraction - 0.65f) / 0.25f).coerceAtMost(1f))
+                val top = if (fullDial) centreY - diameter * (if (numbered) 0.27f else 0.32f) else 0.dp
+                val height = minOf(diameter * 0.38f, maxHeight - top - if (showDebug) 76.dp else 54.dp)
+                    .coerceAtLeast(30.dp)
+                Column(Modifier.fillMaxWidth().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.height(height).width(if (numbered) diameter * 0.52f else diameter * 0.62f),
+                        contentAlignment = Alignment.Center) {
+                        Text(
+                            speedText, autoSize = TextAutoSize.StepBased(cappedSp(24f), cappedSp(126f)),
+                            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                            color = when {
+                                unknown -> palette.muted
+                                over -> dangerColor(palette)
+                                else -> palette.text
+                            },
+                        )
                     }
-                    // Ticks and numbers sit just inside the track; they never change, so they cost nothing per frame beyond the draw.
-                    val centre = Offset(size.width / 2, size.height / 2)
-                    val trackInner = size.width / 2 - stroke
-                    fun at(f: Float, radius: Float): Offset {
-                        val a = Math.toRadians((150.0 + 240.0 * f))
-                        return Offset(centre.x + radius * Math.cos(a).toFloat(), centre.y + radius * Math.sin(a).toFloat())
-                    }
-                    if (size.width >= 208.dp.toPx()) minorTicks.forEach { f -> drawLine(tickColor.copy(alpha = 0.6f), at(f, trackInner - 3.dp.toPx()), at(f, trackInner - 8.dp.toPx()), 1.5.dp.toPx()) }
-                    if (size.width >= 208.dp.toPx()) labels.forEachIndexed { i, l ->
-                        drawLine(tickColor, at(l.fraction, trackInner - 3.dp.toPx()), at(l.fraction, trackInner - 12.dp.toPx()), 2.dp.toPx())
-                        val layout = labelLayouts[i]
-                        val p = at(l.fraction, trackInner - 12.dp.toPx() - layout.size.height / 2f - 4.dp.toPx())
-                        drawText(layout, topLeft = Offset(p.x - layout.size.width / 2f, p.y - layout.size.height / 2f))
-                    }
-                    rotate(150f) {
-                        drawArc(trackColor, 0f, 240f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                        if (fraction > 0.004f) {
-                            drawArc(progressColor, 0f, 240f * fraction, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                        }
-                    }
-                }
-                // Centred like before when it fits; otherwise it starts right below the scale labels and shrinks to fit.
-                val columnModifier = if (fit.topFromCentre == null) Modifier else
-                    Modifier.align(Alignment.TopCenter).padding(top = (maxHeight.value / 2 + fit.topFromCentre).coerceAtLeast(0f).dp)
-                Column(columnModifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        speedText,
-                        fontSize = cappedSp(fit.sp),
-                        lineHeight = (fit.sp * GaugeFit.LINE).let { if (fit.sp < 92f) cappedSp(it) else androidx.compose.ui.unit.TextUnit.Unspecified },
-                        fontWeight = FontWeight.Bold,
-                        color = if (unknown) palette.muted else if (SpeedLimitMath.isOver(gps.speedKmh, limit)) dangerColor(palette) else palette.text,
-                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(22f), color = palette.muted, fontWeight = FontWeight.Medium)
-                        if (over) {
-                            Text(
-                                overLabel,
-                                fontSize = cappedSp(14f),
-                                fontWeight = FontWeight.Bold,
-                                color = dangerColor(palette),
-                                maxLines = 1,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
+                        Text(stringResource(if (miles) R.string.speed_unit_mph else R.string.speed_unit),
+                            fontSize = cappedSp(if (diameter >= 260.dp) 20f else 16f),
+                            color = tickColor, fontWeight = FontWeight.Medium, maxLines = 1)
+                        if (over) Text(overLabel, fontSize = cappedSp(14f), fontWeight = FontWeight.Bold,
+                            color = dangerColor(palette), maxLines = 1, modifier = Modifier.padding(start = 6.dp))
                     }
-                    if (gpsUnderSpeed) {
-                        GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = true }, Modifier.padding(top = 10.dp))
+                    if (unknown) {
+                        Text(stringResource(locationLabel),
+                            color = if (locationLabel == R.string.location_ready) palette.muted else warningColor(palette),
+                            fontSize = cappedSp(14f), lineHeight = cappedSp(17f), maxLines = 2,
+                            textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = !showDebug },
+                            Modifier.padding(top = if (diameter >= 260.dp && !showDebug) 6.dp else 0.dp))
                     }
-                }
-                if (gpsUnderSpeed && !controls) {
-                    Text(tripsHint, color = palette.muted, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium,
-                        maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 16.dp))
                 }
             }
-            if (controls) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (onSos != null) SosButton(onSos)
-                    if (needsPill && !gps.inputLocked) {
-                        PillButton(permissionLabel ?: stringResource(R.string.panel_allow), DeckColors.Blue,
-                            onGrantLocation, Modifier.weight(1f, fill = false), minHeight = 64.dp, fontSize = cappedSp(18f),
-                            horizontalPadding = 20.dp)
-                    } else {
-                        Text(if (short && unknown) stringResource(locationLabel)
-                            else tripsHint,
-                            fontSize = cappedSp(if (compact) 13f else 15f), lineHeight = cappedSp(18f),
-                            color = if (recording || tracking) successColor(palette) else palette.textSecondary,
-                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
-                    }
-                    if (limit != null && !needsPill) SpeedLimitSign(limit, size = 64.dp)
+            if (stackStats && stats != null) TripValues(stats, Modifier.fillMaxWidth().padding(bottom = 4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (onSos != null) SosButton(onSos)
+                when {
+                    askPermission -> PillButton(permissionLabel ?: stringResource(R.string.panel_allow), DeckColors.Blue,
+                        onGrantLocation, Modifier.weight(1f), minHeight = 64.dp, fontSize = cappedSp(18f),
+                        horizontalPadding = 12.dp)
+                    stackStats -> Text(stringResource(R.string.panel_recording), color = successColor(palette),
+                        fontSize = cappedSp(14f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f))
+                    stats != null -> TripValues(stats, Modifier.weight(1f), showRecording = true)
+                    else -> TripsRow(status, Modifier.weight(1f))
                 }
+                if (limit != null && !needsPill) SpeedLimitSign(limit, size = 64.dp)
             }
         }
+    }
+}
+
+/** The entire card is already a single history action, including this visual affordance. */
+@Composable
+private fun TripsRow(status: Int?, modifier: Modifier) {
+    val palette = LocalDeckPalette.current
+    BoxWithConstraints(modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp))
+        .background(palette.text.copy(alpha = 0.065f)), contentAlignment = Alignment.Center) {
+        val showIcon = maxWidth >= 200.dp
+        val showArrow = maxWidth >= 140.dp
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (showIcon) 16.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showIcon) Icon(Icons.Rounded.Route, null,
+                tint = if (palette.isDay) DeckColors.RouteBlue else Color(0xFF8DC5FF), modifier = Modifier.size(30.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.panel_trips),
+                    autoSize = TextAutoSize.StepBased(cappedSp(12f), cappedSp(19f)),
+                    fontWeight = FontWeight.SemiBold, color = palette.text, maxLines = 1)
+                if (status != null) Text(stringResource(status), fontSize = cappedSp(13f), lineHeight = cappedSp(16f),
+                    color = successColor(palette), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (showArrow) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
+        }
+    }
+}
+
+@Composable
+private fun TripValues(stats: LiveTripStats, modifier: Modifier, showRecording: Boolean = false) {
+    val palette = LocalDeckPalette.current
+    val miles = Units.miles
+    val distance = stats.distanceM / if (miles) 1609.344 else 1000.0
+    val distanceUnit = stringResource(if (miles) R.string.unit_mi else R.string.unit_km)
+    val speedUnit = stringResource(if (miles) R.string.speed_unit_mph else R.string.speed_unit)
+    val seconds = stats.elapsedMs.coerceAtLeast(0L) / 1000L
+    val minutes = seconds / 60
+    val duration = when {
+        minutes == 0L -> stringResource(R.string.panel_seconds, seconds.toInt())
+        minutes < 60 -> "$minutes ${stringResource(R.string.unit_minute)}"
+        else -> "%d:%02d".format(minutes / 60, minutes % 60)
+    }
+    Column(modifier.clip(RoundedCornerShape(18.dp)).background(palette.text.copy(alpha = 0.065f))
+        .testTag("panel-live-trip").padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (showRecording) Text(stringResource(R.string.panel_recording), fontSize = cappedSp(12f),
+            lineHeight = cappedSp(14f), fontWeight = FontWeight.SemiBold, color = successColor(palette), maxLines = 1)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            TripMetric(R.string.stat_distance, "%.1f".format(distance) + " " + distanceUnit, Modifier.weight(1f))
+            Box(Modifier.width(1.dp).height(36.dp).background(palette.border))
+            TripMetric(R.string.panel_duration, duration, Modifier.weight(1f))
+            Box(Modifier.width(1.dp).height(36.dp).background(palette.border))
+            TripMetric(R.string.panel_avg_speed, "${Units.speed(stats.avgKmh)} $speedUnit", Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun TripMetric(label: Int, value: String, modifier: Modifier) {
+    val palette = LocalDeckPalette.current
+    Column(modifier.padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(label), color = palette.muted, maxLines = 1, softWrap = false,
+            autoSize = TextAutoSize.StepBased(cappedSp(9f), cappedSp(14f)))
+        Text(buildAnnotatedString {
+            append(value.substringBefore(' '))
+            if (' ' in value) withStyle(SpanStyle(fontSize = 0.7.em, fontWeight = FontWeight.Medium)) {
+                append(" " + value.substringAfter(' '))
+            }
+        }, color = palette.text, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+            autoSize = TextAutoSize.StepBased(cappedSp(10f), cappedSp(20f)))
     }
 }
 
@@ -315,12 +380,13 @@ private fun GpsInfo(gps: GpsUi, showDebug: Boolean, onToggleDebug: () -> Unit, m
         gps.accuracyM <= GPS_FAIR_M -> R.string.gps_fair to warningColor(palette)
         else -> R.string.gps_poor to dangerColor(palette)
     }
+    val toggle by rememberUpdatedState(onToggleDebug)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         // A long press on the dot shows the hidden GPS timing line (fix age, interval, the chip's speed error).
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { onToggleDebug() }) },
+            modifier = Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { toggle() }) },
         ) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(color))
             Text(stringResource(label), fontSize = cappedSp(14f), fontWeight = FontWeight.Medium, color = muted, maxLines = 1)

@@ -21,17 +21,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,14 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -70,7 +60,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
 import com.ridedeck.app.R
+import com.ridedeck.app.data.LiveTripStats
 import com.ridedeck.app.data.Trip
+import com.ridedeck.app.data.TripTrace
 import com.ridedeck.app.data.TripOutcome
 import com.ridedeck.app.data.TripPoint
 import com.ridedeck.app.data.TripRecorder
@@ -188,6 +180,7 @@ fun TripsScreen(
     onSos: (() -> Unit)? = null,
 ) {
     val recording by trips.recording.collectAsState()
+    val liveTrip by trips.liveTrip.collectAsState()
     val storageError by trips.error.collectAsState()
     val outcome by trips.outcome.collectAsState()
     val ride by tracking.session.state.collectAsState()
@@ -197,7 +190,10 @@ fun TripsScreen(
         produceState(emptyList<Trip>(), trips, version) { value = trips.trips() }.value
     }
     TripsContent(
-        history = TripHistoryState(list, recordingAllowed, recording, storageError, outcome),
+        history = TripHistoryState(
+            list, recordingAllowed, recording, storageError, outcome,
+            liveTrip = liveTrip.takeIf { recording && recordingAllowed }, preview = trips::preview,
+        ),
         ride = ride,
         inputLocked = inputLocked,
         startRide = rememberRideStart(tracking, isLocked = isLocked),
@@ -216,6 +212,8 @@ internal data class TripHistoryState(
     val recording: Boolean,
     val storageError: Boolean,
     val outcome: TripOutcome?,
+    val liveTrip: LiveTripStats? = null,
+    val preview: (suspend (Long) -> TripTrace?)? = null,
 )
 
 @Composable
@@ -240,94 +238,25 @@ internal fun TripsContent(
     val outcome = history.outcome.takeIf {
         !inputLocked && history.recordingAllowed && !recording && !storageError && ride.failure == null
     }
-    var selectedId by remember { mutableStateOf<Long?>(null) }
     var deleteFeedback by remember { mutableStateOf<TripDeleteFeedback?>(null) }
     val canDeleteAll = !inputLocked && list.isNotEmpty() && !recording
     var confirmDeleteAll by remember(canDeleteAll) { mutableStateOf(false) }
     /** Null until a bulk delete runs; never a plain "success" from a cancelled dialog. */
     var deleteAllFeedback by remember { mutableStateOf<Boolean?>(null) }
     var confirmStopRide by remember(ride.running) { mutableStateOf(false) }
-    val selected = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
 
-    Box(modifier = Modifier.fillMaxSize().background(palette.scrim).clickable(enabled = false) {}) {
-        Column(modifier = Modifier.fillMaxSize().symmetricSafePadding().padding(horizontal = if (isNarrowScreen()) 16.dp else 32.dp, vertical = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.trips_title),
-                    modifier = Modifier.weight(1f),
-                    fontSize = cappedSp(if (isNarrowScreen()) 22f else 30f),
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (inputLocked && onSos != null) SosButton(onSos)
-                    // The active recording is not in `list`, but deleteAll would erase its rows too.
-                    if (canDeleteAll) {
-                        // One tap only opens a confirmation; the actual erase is a second, explicit tap.
-                        TextButton(
-                            modifier = Modifier.heightIn(min = 64.dp),
-                            onClick = {
-                                deleteAllFeedback = null
-                                confirmDeleteAll = true
-                            },
-                        ) {
-                            Text(
-                                stringResource(R.string.data_trips_delete_all),
-                                color = dangerColor(palette),
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier.size(72.dp).clip(CircleShape).background(palette.cardHigh).hapticClickable(onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Close, stringResource(R.string.message_dismiss), tint = palette.text, modifier = Modifier.size(32.dp)) }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (ride.running || !inputLocked) PillButton(
-                    stringResource(when {
-                        !history.recordingAllowed && ride.running -> R.string.trips_gps_stop
-                        !history.recordingAllowed -> R.string.trips_gps_start
-                        ride.running -> R.string.ride_stop
-                        else -> R.string.ride_start
-                    }),
-                    if (ride.running) DeckColors.Red else DeckColors.Green,
-                    { if (ride.running) confirmStopRide = true else if (!inputLocked) startRide() },
-                    Modifier.weight(1f),
-                    horizontalPadding = 12.dp,
-                    fontSize = cappedSp(if (isNarrowScreen()) 17f else 20f),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(when (ride.phase) {
-                        RidePhase.STARTING -> R.string.ride_starting
-                        RidePhase.STOPPING -> R.string.trips_gps_stopping
-                        RidePhase.ACTIVE -> R.string.trips_gps_active
-                        RidePhase.IDLE -> R.string.trips_gps_idle
-                    }), color = palette.textSecondary, fontSize = 15.sp)
-                    if (!storageError) {
-                        Text(
-                            stringResource(when {
-                                recording -> R.string.trip_recording
-                                history.recordingAllowed -> R.string.trips_history_on
-                                else -> R.string.trips_history_off
-                            }),
-                            color = if (recording) successColor(palette) else palette.text,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
+    Box(Modifier.fillMaxSize().background(palette.wallpaper).clickable(enabled = false) {}) {
+        Column(Modifier.fillMaxSize().symmetricSafePadding().padding(horizontal = if (isNarrowScreen()) 12.dp else 20.dp, vertical = 9.dp)) {
+            TripToolbar(
+                ride = ride, history = history, inputLocked = inputLocked, storageError = storageError,
+                onSos = onSos, onClose = onClose,
+                onToggle = { if (ride.running) confirmStopRide = true else if (!inputLocked) startRide() },
+                onDeleteAll = if (!canDeleteAll) null else ({
+                    deleteAllFeedback = null
+                    confirmDeleteAll = true
+                }),
+            )
             if (storageError) Text(stringResource(R.string.trip_storage_error), color = dangerColor(palette), fontSize = 16.sp)
             ride.failure?.takeUnless { it == RideFailure.STORAGE }?.let {
                 Text(stringResource(it.textId()), color = dangerColor(palette), fontSize = 15.sp)
@@ -336,12 +265,7 @@ internal fun TripsContent(
                 Text(stringResource(R.string.ride_notifications_off), color = palette.muted, fontSize = 14.sp)
             }
             if (inputLocked) {
-                Text(
-                    stringResource(R.string.trips_history_locked),
-                    modifier = Modifier.padding(top = 16.dp),
-                    color = palette.textSecondary,
-                    fontSize = 18.sp,
-                )
+                DrivingTripSummary(history.liveTrip)
                 return@Column
             }
             deleteFeedback?.let {
@@ -361,72 +285,21 @@ internal fun TripsContent(
                     }
                 }
             } else {
-                val locale = LocalConfiguration.current.locales[0]
-                val calendar = rememberTripSummaryCalendar(locale)
-                val summaries = remember(list, locale, calendar.zone, calendar.now, calendar.generation) {
-                    TripSummaryMath.of(list, calendar.now, calendar.zone, locale)
-                }
-                val historyScroll = rememberLazyListState()
-                LaunchedEffect(outcome) {
-                    if (outcome != null) historyScroll.scrollToItem(0)
-                }
-                SplitPane(
-                    modifier = Modifier.fillMaxSize().padding(top = 12.dp),
-                    first = { m -> LazyColumn(
-                        modifier = m,
-                        state = historyScroll,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (outcome != null) item(key = "trip-outcome") { TripOutcomeCard(outcome) }
-                        item(key = "trip-summary") {
-                            TripSummaryHeader(
-                                week = summaries.week,
-                                month = summaries.month,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                                unassignedDateCount = summaries.unassignedDateCount,
-                            )
-                        }
-                        items(list, key = { it.id }) { trip ->
-                            val isSelected = trip.id == selected?.id
-                            Column(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(if (isSelected) DeckColors.Blue else DeckColors.Card)
-                                    .semantics { this.selected = isSelected }
-                                    .hapticClickable(haptic = RideHaptic.Select) {
-                                        selectedId = trip.id
-                                        deleteFeedback = null
-                                        deleteAllFeedback = null
-                                    }
-                                    .padding(16.dp),
-                            ) {
-                                val fg = if (isSelected) readableOn(DeckColors.Blue) else palette.text
-                                Text(dateFormat.format(Date(trip.startedAt)), fontSize = 18.sp, color = fg, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${formatDistance(trip.stats.distanceM.toInt())} · ${formatDuration(context, (trip.durationMs / 1000).toInt())}",
-                                    fontSize = 15.sp,
-                                    color = if (isSelected) fg else palette.muted,
-                                )
-                            }
-                        }
-                    } },
-                    second = { m ->
-                        if (selected != null) {
-                            TripDetail(
-                                trip = selected,
-                                modifier = m,
-                                onDelete = {
-                                    val tripDate = dateFormat.format(Date(selected.startedAt))
-                                    deleteFeedback = null
-                                    deleteAllFeedback = null
-                                    scope.launch {
-                                        val deleted = onDelete(selected.id)
-                                        deleteFeedback = TripDeleteFeedback(deleted, tripDate)
-                                        if (deleted) selectedId = null
-                                    }
-                                },
-                                onLoadPoints = { onLoadPoints(selected.id) },
-                            )
+                TripExplorer(
+                    trips = list,
+                    outcome = outcome,
+                    onPreview = history.preview,
+                    onLoadPoints = onLoadPoints,
+                    onSelect = {
+                        deleteFeedback = null
+                        deleteAllFeedback = null
+                    },
+                    onDelete = { trip ->
+                        val tripDate = dateFormat.format(Date(trip.startedAt))
+                        deleteFeedback = null
+                        deleteAllFeedback = null
+                        scope.launch {
+                            deleteFeedback = TripDeleteFeedback(onDelete(trip.id), tripDate)
                         }
                     },
                 )
@@ -464,7 +337,6 @@ internal fun TripsContent(
                             scope.launch {
                                 val deleted = onDeleteAll()
                                 deleteAllFeedback = deleted
-                                if (deleted) selectedId = null
                             }
                         }
                     },
@@ -510,39 +382,42 @@ private fun tripMinimumText() = pluralStringResource(
 @Composable
 private fun EmptyTripHistory(recordingAllowed: Boolean, recording: Boolean, showTitle: Boolean) {
     val palette = LocalDeckPalette.current
-    Column(
-        modifier = Modifier.fillMaxWidth().settingsCard().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (showTitle) {
-            Text(stringResource(R.string.trips_empty_title), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = palette.text)
-        }
-        if (!recordingAllowed) {
-            Text(
-                stringResource(R.string.trips_history_enable, stringResource(R.string.record_trips_title)),
-                color = palette.textSecondary,
-                textAlign = TextAlign.Center,
-                fontSize = 17.sp,
-            )
-        } else {
-            if (!recording) {
-                val unit = stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit)
-                val speed = "${Units.speed(TripRecorder.START_KMH)} $unit"
-                Text(
-                    pluralStringResource(R.plurals.trips_history_start, TripRecorder.START_FIXES, TripRecorder.START_FIXES, speed),
-                    color = palette.textSecondary,
-                    textAlign = TextAlign.Center,
-                    fontSize = 17.sp,
-                )
-            }
-            Text(tripMinimumText(), color = palette.text, textAlign = TextAlign.Center, fontSize = 17.sp)
-        }
+    var conditions by remember(recordingAllowed, recording) { mutableStateOf(false) }
+    if (showTitle && recordingAllowed) {
+        FirstTripCard { conditions = true }
+    } else if (!recordingAllowed) {
+        Text(
+            stringResource(R.string.trips_history_enable, stringResource(R.string.record_trips_title)),
+            modifier = Modifier.fillMaxWidth().settingsCard().padding(16.dp),
+            color = palette.textSecondary, textAlign = TextAlign.Center, fontSize = 17.sp,
+        )
+    } else {
+        Text(tripMinimumText(), color = palette.text, fontSize = 17.sp)
+    }
+    if (conditions && !LocalSosActive.current) {
+        AlertDialog(
+            onDismissRequest = { conditions = false },
+            title = { Text(stringResource(R.string.travel_rules)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val unit = stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit)
+                    val speed = "${Units.speed(TripRecorder.START_KMH)} $unit"
+                    Text(pluralStringResource(R.plurals.trips_history_start, TripRecorder.START_FIXES, TripRecorder.START_FIXES, speed))
+                    Text(tripMinimumText())
+                    Text(stringResource(R.string.trips_gps_idle))
+                }
+            },
+            confirmButton = {
+                TextButton(modifier = Modifier.size(72.dp), onClick = { conditions = false }) {
+                    Text(stringResource(R.string.message_dismiss))
+                }
+            },
+        )
     }
 }
 
 @Composable
-private fun TripOutcomeCard(outcome: TripOutcome) {
+internal fun TripOutcomeCard(outcome: TripOutcome) {
     val palette = LocalDeckPalette.current
     val context = LocalContext.current
     val saved = outcome is TripOutcome.Saved
@@ -612,22 +487,6 @@ internal fun RideStopConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit,
             }
         },
     )
-}
-
-/** The trip list and the chosen trip: side by side on a wide screen, one above the other on an upright phone. */
-@Composable
-private fun SplitPane(modifier: Modifier, first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
-    if (isNarrowScreen()) {
-        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            first(Modifier.fillMaxWidth().weight(0.45f))
-            second(Modifier.fillMaxWidth().weight(0.55f))
-        }
-    } else {
-        Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            first(Modifier.width(380.dp).fillMaxHeight())
-            second(Modifier.weight(1f).fillMaxHeight())
-        }
-    }
 }
 
 /** Deeper feedback colors keep success/failure text readable on the day palette's light scrim. */
@@ -740,7 +599,7 @@ private fun SummaryLine(
     }
 }
 
-private fun summaryDuration(context: android.content.Context, milliseconds: Long): String {
+internal fun summaryDuration(context: android.content.Context, milliseconds: Long): String {
     // formatDuration takes Int seconds; cap corrupt/overflowed totals instead of wrapping negative.
     val seconds = (milliseconds / 1000L).coerceIn(0L, 2_000_000_000L).toInt()
     return formatDuration(context, seconds)
@@ -752,6 +611,7 @@ internal fun TripDetail(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onLoadPoints: (suspend () -> List<TripPoint>)? = null,
+    onOpenTrace: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val palette = LocalDeckPalette.current
@@ -798,7 +658,7 @@ internal fun TripDetail(
                     PillButton(
                         stringResource(R.string.trip_map_open),
                         DeckColors.Blue,
-                        { showMap = true },
+                        onOpenTrace ?: { showMap = true },
                         Modifier.fillMaxWidth(),
                     )
                 }

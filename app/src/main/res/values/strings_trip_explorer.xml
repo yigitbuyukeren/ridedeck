@@ -1,0 +1,24 @@
+<resources>
+    <string name="travel_title">Trips</string>
+    <string name="travel_rules">Recording rules</string>
+    <string name="travel_empty">Your first drive will appear here. Start tracking before you set off to keep recording with the screen off.</string>
+    <string name="travel_recent">Recent trips</string>
+    <string name="travel_all">All</string>
+    <string name="travel_summary">Overview</string>
+    <string name="travel_details">Trip details</string>
+    <string name="travel_days_week">Last 7 days</string>
+    <string name="travel_days_month">Last 30 days</string>
+    <string name="travel_bucket">%1$s – %2$s, %3$s</string>
+    <string name="travel_average">Moving avg.</string>
+    <string name="travel_elapsed">Elapsed</string>
+    <string name="travel_back">Back</string>
+    <string name="travel_chart_daily">Daily distance</string>
+    <string name="travel_chart_grouped">Distance per 5 days</string>
+    <plurals name="travel_summary_counts">
+        <item quantity="one">%1$d trip · %2$s</item>
+        <item quantity="other">%1$d trips · %2$s</item>
+    </plurals>
+    <string name="travel_preview_hint">Simplified GPS trace</string>
+    <string name="travel_today">Today</string>
+    <string name="travel_yesterday">Yesterday</string>
+</resources>

@@ -1,0 +1,24 @@
+<resources>
+    <string name="travel_title">Yolculuklar</string>
+    <string name="travel_rules">Kayıt koşulları</string>
+    <string name="travel_empty">İlk sürüşün burada görünecek. Ekran kapalıyken de kayıt için yola çıkmadan önce takibi başlat.</string>
+    <string name="travel_recent">Son yolculuklar</string>
+    <string name="travel_all">Tümü</string>
+    <string name="travel_summary">Özet</string>
+    <string name="travel_details">Yolculuk ayrıntıları</string>
+    <string name="travel_days_week">Son 7 gün</string>
+    <string name="travel_days_month">Son 30 gün</string>
+    <string name="travel_bucket">%1$s – %2$s, %3$s</string>
+    <string name="travel_average">Ort. hareket hızı</string>
+    <string name="travel_elapsed">Geçen süre</string>
+    <string name="travel_back">Geri</string>
+    <string name="travel_chart_daily">Günlük mesafe</string>
+    <string name="travel_chart_grouped">5 günlük mesafe</string>
+    <plurals name="travel_summary_counts">
+        <item quantity="one">%1$d yolculuk · %2$s</item>
+        <item quantity="other">%1$d yolculuk · %2$s</item>
+    </plurals>
+    <string name="travel_preview_hint">Sadeleştirilmiş GPS izi</string>
+    <string name="travel_today">Bugün</string>
+    <string name="travel_yesterday">Dün</string>
+</resources>

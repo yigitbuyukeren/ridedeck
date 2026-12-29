@@ -9,7 +9,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.StartOffset
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,45 +19,37 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.offset
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import com.ridedeck.app.util.MUSIC_APPS
-import com.ridedeck.app.util.isInstalled
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -67,6 +58,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,21 +67,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.palette.graphics.Palette
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ridedeck.app.R
 import com.ridedeck.app.data.MediaRepository
 import com.ridedeck.app.data.MediaState
+import com.ridedeck.app.data.NavUi
+import com.ridedeck.app.data.canJump
+import com.ridedeck.app.data.positionAtMs
 import kotlinx.coroutines.delay
 
 @Composable
@@ -98,145 +101,227 @@ fun NowPlayingScreen(
     onGrantAccess: () -> Unit,
     modifier: Modifier = Modifier,
     onResumeLast: () -> Unit = { media.resumeLast() },
+    navUi: NavUi? = null,
+    inputLocked: Boolean = false,
 ) {
     val palette = LocalDeckPalette.current
-    // The dashboard already combines thermal low power with the system setting; a standalone or
-    // preview use still honours Android's reduced-motion switch.
     val reduce = LocalReduceMotion.current || rememberSystemReduceMotion()
     CompositionLocalProvider(LocalReduceMotion provides reduce) {
-    val tint = rememberMediaTint(state, palette)
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(28.dp))
-            .background(Brush.verticalGradient(listOf(tint, palette.mediaBase)))
-            .border(1.dp, palette.border, RoundedCornerShape(28.dp))
-    ) {
-        if (!state.hasAccess) {
-            Empty(
-                text = stringResource(R.string.media_grant_prompt),
-                hint = stringResource(R.string.media_access_settings_hint),
-                button = stringResource(R.string.grant_access),
-                onClick = onGrantAccess,
-            )
-            return@Box
+        val colors = rememberMusicColors(state)
+        val shape = RoundedCornerShape(28.dp)
+        Box(modifier.clip(shape).background(colors.background).border(1.dp, palette.border, shape)) {
+            when {
+                !state.hasAccess -> Empty(
+                    text = stringResource(R.string.media_grant_prompt),
+                    hint = stringResource(R.string.media_access_settings_hint),
+                    button = stringResource(R.string.grant_access),
+                    onClick = onGrantAccess,
+                )
+                !state.hasSession -> Empty(
+                    text = stringResource(R.string.media_not_playing),
+                    hint = stringResource(R.string.media_empty_hint),
+                    button = stringResource(R.string.play),
+                    onClick = onResumeLast,
+                )
+                else -> Player(state, media, colors, navUi?.musicTurn(), inputLocked)
+            }
         }
-        if (!state.hasSession) {
-            Empty(
-                text = stringResource(R.string.media_not_playing),
-                hint = stringResource(R.string.media_empty_hint),
-                button = stringResource(R.string.play),
-                onClick = onResumeLast,
-            )
-            return@Box
+    }
+}
+
+@Composable
+private fun Player(
+    state: MediaState,
+    media: MediaRepository,
+    colors: MusicColors,
+    turn: MusicTurn?,
+    inputLocked: Boolean,
+) {
+    // Intentionally not saveable. Neither another episode nor a new session inherits a manual choice.
+    var selected by remember(state.itemGeneration) { mutableStateOf(false) }
+    val podcast = state.canJump && (state.podcastGenre || selected)
+    val toggle: (() -> Unit)? = if (!inputLocked && state.canJump && !state.podcastGenre) {
+        { selected = !selected }
+    } else null
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val side = if (maxWidth < 460.dp) 10.dp else (maxWidth * 0.046f).coerceAtMost(36.dp)
+        val inset = (maxHeight * 0.055f).coerceIn(8.dp, 24.dp)
+        val width = maxWidth - side * 2
+        val height = maxHeight - inset * 2
+        val gap = if (width < 430.dp) 8.dp else (width * 0.054f).coerceAtMost(40.dp)
+        val stacked = width < 168.dp + gap + 194.dp || height < 188.dp
+        val coverSize = if (stacked) minOf(width, 220.dp) else {
+            minOf(width * 0.375f, height - 80.dp, width - gap - 194.dp).coerceAtLeast(168.dp)
         }
-        val k = 1f
+        val artwork: @Composable () -> Unit = {
+            val square = if (stacked) coverSize else minOf(coverSize, height - 80.dp)
+            Box(Modifier.size(square)) {
+                Cover(state, direction = { media.skipDirection }, onNext = { media.next() }, onPrevious = { media.previous() })
+            }
+        }
+        val info: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (height < 300.dp) 2.dp else 10.dp)) {
+                TrackTitle(state, colors)
+                Progress(state, colors.accent, media::seekTo)
+            }
+        }
         val controls: @Composable () -> Unit = {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // The cover eats into this column on narrow screens. Keep the three transport
-                // targets whole and move volume to hardware keys rather than clipping the row.
-                val compact = maxWidth < FULL_CONTROLS_WIDTH
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!compact) {
-                        RoundButton(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.volume_down), (64 * k).toInt(), palette.track, onClick = media::volumeDown)
-                    }
-                    RoundButton(Icons.Rounded.SkipPrevious, stringResource(R.string.media_previous), (68 * k).toInt(), Color.Transparent) { media.previous() }
-                    RoundButton(
-                        if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        stringResource(if (state.playing) R.string.media_pause else R.string.play),
-                        (84 * k).toInt(), palette.strong, dark = true,
-                        haptic = if (state.playing) RideHaptic.ToggleOff else RideHaptic.ToggleOn, onClick = media::togglePlay,
-                    )
-                    RoundButton(Icons.Rounded.SkipNext, stringResource(R.string.media_next), (68 * k).toInt(), Color.Transparent) { media.next() }
-                    if (!compact) {
-                        RoundButton(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.volume_up), (64 * k).toInt(), palette.track, onClick = media::volumeUp)
-                    }
-                }
-            }
+            Transport(state, media, podcast, selected)
         }
-        BoxWithConstraints(Modifier.fillMaxSize().padding(20.dp)) {
-            val reflow = maxWidth < FULL_WIDTH_REFLOW_BELOW
-
-            val cover: @Composable () -> Unit = {
-                Box(Modifier.fillMaxHeight().aspectRatio(0.88f), contentAlignment = Alignment.Center) {
-                    Cover(state, direction = { media.skipDirection }, onNext = { media.next() }, onPrevious = { media.previous() })
+        val content = Modifier.fillMaxSize().padding(horizontal = side, vertical = inset)
+        if (stacked) {
+            // Keep all five controls reachable in a narrow split window or portrait test host.
+            Column(content, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    MusicStatus(state.playing, turn, colors.accent, selected, toggle)
+                    info()
+                    artwork()
+                    if (height < 188.dp) MusicVolume(media)
                 }
+                if (height >= 188.dp) Box(Modifier.width(coverSize)) { MusicVolume(media) }
+                controls()
             }
-            val metadata: @Composable RowScope.(Boolean) -> Unit = { withControls ->
-                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    // Title, artist and progress live in a scrollable information region; the
-                    // control bar is reserved as a fixed child so a constrained height can never
-                    // coerce a target. On narrow layouts the bar moves below the cover instead.
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Box(Modifier.padding(end = 56.dp)) { TrackTitle(state) }
-                        Spacer(Modifier.height(8.dp))
-                        Progress(state, media::seekTo)
-                    }
-                    if (withControls) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(84.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            controls()
-                        }
-                    }
+        } else {
+            Row(content, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(coverSize), horizontalAlignment = Alignment.CenterHorizontally) {
+                    artwork()
+                    Spacer(Modifier.height(12.dp))
+                    MusicVolume(media)
                 }
-            }
-
-            if (reflow) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        cover()
-                        Spacer(Modifier.width(28.dp))
-                        metadata(false)
+                Spacer(Modifier.width(gap))
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    MusicStatus(state.playing, turn, colors.accent, selected, toggle)
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) { info() }
                     }
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(84.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // Full-width bar: the three transport targets keep their width with room
-                        // to spare; volume stays available when this width also allows it.
-                        controls()
-                    }
-                }
-            } else {
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    cover()
-                    Spacer(Modifier.width(28.dp))
-                    metadata(true)
+                    controls()
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Transport(state: MediaState, media: MediaRepository, podcast: Boolean, selected: Boolean) {
+    val palette = LocalDeckPalette.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val main = (maxWidth - 130.dp).coerceIn(64.dp, 84.dp)
+        val outer = ((maxWidth - main - 2.dp) / 2).coerceIn(64.dp, 72.dp)
+        val padding = ((maxWidth - main - outer * 2) / 5).coerceIn(0.dp, 32.dp)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = padding),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundButton(
+                if (podcast) Icons.Rounded.Replay else Icons.Rounded.SkipPrevious,
+                stringResource(if (podcast) R.string.music_back_15 else R.string.media_previous),
+                outer, palette.glassBottom, jump = podcast,
+            ) {
+                if (podcast) media.jumpPodcast(state.itemGeneration, false, selected) else media.previous()
+            }
+            RoundButton(
+                if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                stringResource(if (state.playing) R.string.media_pause else R.string.play),
+                main, palette.strong, dark = true,
+                haptic = if (state.playing) RideHaptic.ToggleOff else RideHaptic.ToggleOn, onClick = media::togglePlay,
+            )
+            RoundButton(
+                if (podcast) Icons.Rounded.Replay else Icons.Rounded.SkipNext,
+                stringResource(if (podcast) R.string.music_forward_15 else R.string.media_next),
+                outer, palette.glassBottom, jump = podcast, mirror = podcast,
+            ) {
+                if (podcast) media.jumpPodcast(state.itemGeneration, true, selected) else media.next()
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicVolume(media: MediaRepository) {
+    val palette = LocalDeckPalette.current
+    var percent by remember(media) { mutableStateOf(media.musicVolumePercent()) }
+    var adjustment by remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(media) {
+        percent = media.musicVolumePercent()
+        val stop = media.observeMusicVolume { percent = media.musicVolumePercent() }
+        onPauseOrDispose { stop() }
+    }
+    fun adjust(raise: Boolean) {
+        media.adjustMusicVolume(raise)
+        percent = media.musicVolumePercent()
+        adjustment++
+    }
+    LaunchedEffect(adjustment) {
+        if (adjustment == 0) return@LaunchedEffect
+        feedback = true
+        delay(150) // Bluetooth devices can acknowledge a change after adjustStreamVolume returns.
+        percent = media.musicVolumePercent()
+        delay(1100)
+        feedback = false
+    }
+    val level = percent
+    val label = level?.let { stringResource(R.string.music_volume_percent, it) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.fillMaxWidth().clip(CircleShape).background(palette.mediaBase.copy(alpha = 0.6f))
+                .border(1.dp, palette.border, CircleShape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundButton(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.volume_down), 68.dp, Color.Transparent) { adjust(false) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (level != null && label != null) {
+                    Canvas(Modifier.fillMaxWidth().height(20.dp).semantics { contentDescription = label }) {
+                        val step = size.width / 10
+                        repeat(10) { index ->
+                            val filled = (level - index * 10).coerceIn(0, 10) / 10f
+                            val x = step * (index + 0.5f)
+                            val stroke = minOf(step * 0.65f, 6.dp.toPx())
+                            val bottom = Offset(x, size.height - stroke / 2)
+                            drawLine(palette.track, bottom, Offset(x, stroke / 2), stroke, StrokeCap.Round)
+                            if (filled > 0f) {
+                                drawLine(palette.text, bottom, Offset(x, bottom.y - (size.height - stroke) * filled), stroke, StrokeCap.Round)
+                            }
+                        }
+                    }
+                }
+            }
+            RoundButton(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.volume_up), 68.dp, Color.Transparent) { adjust(true) }
+        }
+        if (feedback && level != null) {
+            Text(
+                stringResource(R.string.music_percent, level),
+                fontSize = cappedSp(16f), fontWeight = FontWeight.Bold, color = palette.text, maxLines = 1,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 52.dp).clip(CircleShape)
+                    .background(palette.mediaBase).padding(vertical = 8.dp),
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
 /** Album art: swipe it sideways for the next or previous track; it eases back and shrinks a little while paused. */
 @Composable
 private fun Cover(state: MediaState, direction: () -> Int, onNext: () -> Unit, onPrevious: () -> Unit) {
-    val palette = LocalDeckPalette.current
     val haptics = rememberRideHaptics()
     val reduce = LocalReduceMotion.current
     var drag by remember { mutableFloatStateOf(0f) }
     // Reduced motion: the cover follows the finger 1:1 but does not spring back or breathe.
     val offset by animateFloatAsState(if (reduce) 0f else drag, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "swipe")
     val scale by animateFloatAsState(if (state.playing || reduce) 1f else 0.93f, spring(stiffness = Spring.StiffnessLow), label = "cover")
-    val threshold = with(LocalDensity.current) { 80.dp.toPx() }
     Box(
         modifier = Modifier
-            .fillMaxHeight(0.86f)
-            .aspectRatio(1f)
+            .fillMaxSize()
             .graphicsLayer { translationX = if (reduce) drag else offset; scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(24.dp))
             .background(DeckColors.CardHigh)
             .pointerInput(state.hasSession) {
                 if (!state.hasSession) return@pointerInput
+                val threshold = minOf(80.dp.toPx(), size.width * 0.26f)
                 var crossed = false
                 detectHorizontalDragGestures(
                     onDragStart = { crossed = false },
@@ -264,7 +349,7 @@ private fun Cover(state: MediaState, direction: () -> Int, onNext: () -> Unit, o
 }
 
 @Composable
-private fun TrackTitle(state: MediaState) {
+private fun TrackTitle(state: MediaState, colors: MusicColors) {
     val palette = LocalDeckPalette.current
     val reduce = LocalReduceMotion.current
     Row(verticalAlignment = Alignment.Top) {
@@ -282,23 +367,22 @@ private fun TrackTitle(state: MediaState) {
         ) { (title, artist) ->
             Column {
                 Text(
-                    if (state.hasSession) title.ifBlank { stringResource(R.string.unknown_track) } else stringResource(R.string.media_not_playing),
-                    fontSize = 28.sp, fontWeight = FontWeight.Bold, color = palette.text,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    title.ifBlank { stringResource(R.string.unknown_track) },
+                    fontSize = 30.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold, color = colors.title,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (artist.isNotBlank()) {
-                    Text(artist, fontSize = 19.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(artist, fontSize = 19.sp, lineHeight = 23.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        if (state.playing) Equalizer(modifier = Modifier.padding(start = 14.dp, top = 10.dp))
+        if (state.playing) Equalizer(Modifier.padding(start = 12.dp, top = 6.dp), colors.accent)
     }
 }
 
 /** Three bars that bounce while music plays; with reduced motion they stay still. */
 @Composable
-internal fun Equalizer(modifier: Modifier = Modifier) {
-    val color = LocalDeckPalette.current.text
+internal fun Equalizer(modifier: Modifier = Modifier, color: Color = LocalDeckPalette.current.text) {
     val reduce = LocalReduceMotion.current
     val transition = if (reduce) null else rememberInfiniteTransition(label = "eq")
     Row(modifier.height(24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
@@ -325,7 +409,7 @@ internal fun Equalizer(modifier: Modifier = Modifier) {
 
 /** A bar you can tap or drag to jump to a point in the track; it grows a handle while touched. */
 @Composable
-private fun Progress(state: MediaState, onSeek: (Long) -> Unit) {
+private fun Progress(state: MediaState, accent: Color, onSeek: (Long) -> Unit) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(state.playing) {
         while (state.playing) {
@@ -334,49 +418,75 @@ private fun Progress(state: MediaState, onSeek: (Long) -> Unit) {
         }
         now = SystemClock.elapsedRealtime()
     }
-    val position = if (state.playing) state.positionMs + ((now - state.positionAt) * state.speed).toLong() else state.positionMs
-    val clamped = if (state.durationMs > 0) position.coerceIn(0, state.durationMs) else position.coerceAtLeast(0)
+    val clamped = state.positionAtMs(now)
     val playedFraction = if (state.durationMs > 0) clamped.toFloat() / state.durationMs else 0f
     val palette = LocalDeckPalette.current
-    var touched by remember { mutableStateOf<Float?>(null) }
+    var touched by remember(state.itemGeneration, state.canSeek, state.durationMs) { mutableStateOf<Float?>(null) }
     val fraction = touched ?: playedFraction
-    val thickness by animateDpAsState(if (touched != null) 14.dp else 8.dp, label = "bar")
-    val seekable = state.durationMs > 0
-    Column {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(36.dp)
-                .pointerInput(seekable, state.durationMs) {
-                    if (!seekable) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        touched = (down.position.x / size.width).coerceIn(0f, 1f)
-                        var last = touched
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            last = (change.position.x / size.width).coerceIn(0f, 1f)
-                            touched = last
-                            change.consume()
-                        } while (event.changes.any { it.pressed })
-                        last?.let { onSeek((it * state.durationMs).toLong()) }
+    val thickness = if (touched != null) 12.dp else 6.dp
+    val seekable = state.canSeek && state.durationMs > 0
+    val seekLabel = stringResource(R.string.music_seek)
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .semantics {
+                if (seekable) {
+                    contentDescription = seekLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress {
+                        onSeek((it.coerceIn(0f, 1f) * state.durationMs).toLong())
+                        true
+                    }
+                }
+            }
+            .pointerInput(seekable, state.durationMs, state.itemGeneration) {
+                if (!seekable) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    var dragging = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            val delta = change.position - down.position
+                            if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
+                                // Leave vertical movement to the scrollable information region.
+                                if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) break
+                                dragging = true
+                            }
+                            val position = (change.position.x / size.width).coerceIn(0f, 1f)
+                            if (!change.pressed) {
+                                change.consume()
+                                onSeek((position * state.durationMs).toLong())
+                                break
+                            }
+                            if (dragging) {
+                                touched = position
+                                change.consume()
+                            }
+                        }
+                    } finally {
                         touched = null
                     }
-                },
+                }
+            },
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().height(36.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(modifier = Modifier.fillMaxWidth().height(thickness).clip(CircleShape).background(palette.track)) {
-                Box(modifier = Modifier.fillMaxWidth(fraction).fillMaxHeight().background(palette.text))
+                Box(modifier = Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent))
             }
             if (seekable) {
-                val knob = 22.dp
+                val knob = if (touched == null) 14.dp else 20.dp
                 Box(
-                    Modifier.offset(x = (maxWidth - knob) * fraction).size(knob).graphicsLayer { alpha = if (touched != null) 1f else 0f }
+                    Modifier.offset(x = (maxWidth - knob) * fraction).size(knob)
                         .clip(CircleShape).background(palette.text),
                 )
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val shown = if (touched != null) (touched!! * state.durationMs).toLong() else clamped
+            val shown = touched?.let { (it * state.durationMs).toLong() } ?: clamped
             Text(clock(shown), fontSize = 15.sp, color = palette.textSecondary)
             if (state.durationMs > 0) Text(clock(state.durationMs), fontSize = 15.sp, color = palette.textSecondary)
         }
@@ -392,27 +502,36 @@ private fun clock(ms: Long): String {
 private fun RoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
-    size: Int,
+    size: Dp,
     background: Color,
     dark: Boolean = false,
-    enabled: Boolean = true,
+    jump: Boolean = false,
+    mirror: Boolean = false,
     haptic: RideHaptic = RideHaptic.Tap,
     onClick: () -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
     Box(
         modifier = Modifier
-            .pressClickable(enabled = enabled, haptic = haptic, onClick = onClick)
-            .size(size.dp)
+            .pressClickable(haptic = haptic, onClick = onClick)
+            .semantics { contentDescription = description }
+            .size(size)
             .clip(CircleShape)
             .background(background),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(icon, animationSpec = tween(if (reduce) 0 else 200), label = "icon") { shown ->
             Icon(
-                shown, description,
-                tint = (if (dark) LocalDeckPalette.current.onStrong else LocalDeckPalette.current.text).copy(alpha = if (enabled) 1f else 0.35f),
-                modifier = Modifier.size((size * 0.55f).dp),
+                shown, null,
+                tint = if (dark) LocalDeckPalette.current.onStrong else LocalDeckPalette.current.text,
+                modifier = Modifier.size(size * if (jump) 0.75f else 0.6f).graphicsLayer { scaleX = if (mirror) -1f else 1f },
+            )
+        }
+        if (jump) {
+            Text(
+                stringResource(R.string.music_jump_seconds), color = LocalDeckPalette.current.text,
+                fontSize = cappedSp(14f, 1f), fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(y = 2.dp).clearAndSetSemantics {},
             )
         }
     }
@@ -453,9 +572,3 @@ private fun Empty(text: String, hint: String?, button: String, onClick: () -> Un
         )
     }
 }
-
-/** Full five-control row needs this much width inside the text column. */
-private val FULL_CONTROLS_WIDTH = 348.dp
-
-/** Below this content width the metadata column is too narrow; put controls in a full-width bar. */
-private val FULL_WIDTH_REFLOW_BELOW = 720.dp

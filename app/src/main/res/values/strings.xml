@@ -308,7 +308,7 @@
     <string name="voice_navigation_location_disabled">Navigation guidance stopped because GPS was turned off. Enable location and restart the route.</string>
     <string name="voice_navigation_permission_revoked">Navigation guidance stopped because location permission was removed. Grant it again and restart the route.</string>
     <string name="ride_channel">Trip tracking</string>
-    <string name="ride_start">Start trip</string>
+    <string name="ride_start">Start tracking</string>
     <string name="ride_stop">End trip</string>
     <string name="ride_active">Trip tracking active</string>
     <string name="ride_notification">GPS tracking continues with the screen off. Tap to end your trip.</string>

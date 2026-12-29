@@ -1,0 +1,7 @@
+<resources>
+    <string name="panel_trips">Yolculuklar</string>
+    <string name="panel_avg_speed">Ort. hız</string>
+    <string name="panel_search_place">Yer ara</string>
+    <string name="panel_battery_temp">Pil %1$d°C</string>
+    <string name="panel_seconds">%1$d sn</string>
+</resources>

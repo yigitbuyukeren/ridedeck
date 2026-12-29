@@ -60,6 +60,9 @@ import com.ridedeck.app.data.PlaceKind
 import com.ridedeck.app.data.SavedPlace
 import kotlinx.coroutines.delay
 
+/** One-shot request from the parked dashboard. Normal map entry never opens the keyboard. */
+internal val LocalPanelSearch = androidx.compose.runtime.compositionLocalOf<(() -> Boolean)?> { null }
+
 @Composable
 internal fun SearchPanel(
     ui: NavUi,
@@ -78,6 +81,10 @@ internal fun SearchPanel(
     here: GeoPoint? = null,
     onUndoClearRecents: (List<Place>) -> Unit = {},
 ) {
+    val consumeSearch = LocalPanelSearch.current
+    LaunchedEffect(consumeSearch != null) {
+        if (consumeSearch?.invoke() == true && !locked && !typing) onFocus()
+    }
     // Delete immediately. Only this in-memory copy expires, even if the section scrolls away.
     var undo by remember(locked) { mutableStateOf<List<Place>?>(null) }
     LaunchedEffect(undo) {

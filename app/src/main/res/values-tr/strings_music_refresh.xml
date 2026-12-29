@@ -1,0 +1,12 @@
+<resources>
+    <string name="music_now_playing">Şimdi çalıyor</string>
+    <string name="music_paused">Duraklatıldı</string>
+    <string name="music_podcast">Podcast</string>
+    <string name="music_volume_percent">Ses %%%1$d</string>
+    <string name="music_percent">%%%1$d</string>
+    <string name="music_podcast_mode">Bu kayıt için podcast modu, 15 saniye geri veya ileri sar</string>
+    <string name="music_back_15">15 saniye geri</string>
+    <string name="music_forward_15">15 saniye ileri</string>
+    <string name="music_jump_seconds">15</string>
+    <string name="music_seek">Parçada ilerle</string>
+</resources>

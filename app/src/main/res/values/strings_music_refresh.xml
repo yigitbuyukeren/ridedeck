@@ -1,0 +1,12 @@
+<resources>
+    <string name="music_now_playing">Now playing</string>
+    <string name="music_paused">Paused</string>
+    <string name="music_podcast">Podcast</string>
+    <string name="music_volume_percent">Volume %1$d%%</string>
+    <string name="music_percent">%1$d%%</string>
+    <string name="music_podcast_mode">Podcast mode for this item, skip back or forward 15 seconds</string>
+    <string name="music_back_15">Back 15 seconds</string>
+    <string name="music_forward_15">Forward 15 seconds</string>
+    <string name="music_jump_seconds">15</string>
+    <string name="music_seek">Seek in track</string>
+</resources>

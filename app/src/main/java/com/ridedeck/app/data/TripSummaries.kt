@@ -77,6 +77,28 @@ object TripSummaryMath {
         )
     }
 
+    /** Inclusive rolling local dates, retaining the calendar summaries' start-date and validity rules. */
+    internal fun trend(trips: List<Trip>, now: Instant, zoneId: ZoneId, days: Int): TripTrend {
+        require(days == 7 || days == 30)
+        val end = now.atZone(zoneId).toLocalDate()
+        val start = end.minusDays(days - 1L)
+        val groupSize = if (days == 7) 1L else 5L
+        val nowMs = now.toEpochMilli()
+        val buckets = List(days / groupSize.toInt()) { mutableListOf<Trip>() }
+        for (trip in trips) {
+            if (trip.startedAt > nowMs) continue
+            val date = localDate(trip.startedAt, zoneId) ?: continue
+            if (date in start..end) buckets[((date.toEpochDay() - start.toEpochDay()) / groupSize).toInt()] += trip
+        }
+        return TripTrend(
+            summarize(trips, start, end, zoneId, nowMs),
+            buckets.mapIndexed { i, group ->
+                val from = start.plusDays(i * groupSize)
+                summarize(group, from, from.plusDays(groupSize - 1), zoneId, nowMs)
+            },
+        )
+    }
+
     private fun localDate(epochMillis: Long, zoneId: ZoneId): LocalDate? =
         runCatching { Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate() }.getOrNull()
 
@@ -144,3 +166,5 @@ object TripSummaryMath {
         )
     }
 }
+
+internal data class TripTrend(val total: TripSummary, val buckets: List<TripSummary>)

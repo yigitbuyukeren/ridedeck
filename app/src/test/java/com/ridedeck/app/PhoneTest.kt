@@ -15,7 +15,7 @@ class PhoneTest {
         assertEquals(CallKind.INCOMING, PhoneMath.kindOf(1))
         assertEquals(CallKind.OUTGOING, PhoneMath.kindOf(2))
         assertEquals(CallKind.MISSED, PhoneMath.kindOf(3))
-        assertEquals(CallKind.MISSED, PhoneMath.kindOf(5))
+        assertEquals(CallKind.REJECTED, PhoneMath.kindOf(5))
         assertNull(PhoneMath.kindOf(4))
     }
 

@@ -5,11 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.media.AudioDeviceInfo
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.graphics.Bitmap
 import android.media.AudioManager
@@ -49,6 +52,10 @@ data class MediaState(
     /** SystemClock.elapsedRealtime() at which [positionMs] was sampled. */
     val positionAt: Long = 0,
     val speed: Float = 1f,
+    val canSeek: Boolean = false,
+    val podcastGenre: Boolean = false,
+    /** Changes on a new controller or item, including when the same player starts another session. */
+    val itemGeneration: Long = 0,
 )
 
 class MediaRepository(private val context: Context) {
@@ -86,6 +93,8 @@ class MediaRepository(private val context: Context) {
     val state: StateFlow<MediaState> = _state
 
     private var controller: MediaController? = null
+    private var itemGeneration = 0L
+    private var mediaId: String? = null
     private var registered = false
 
     private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -148,6 +157,7 @@ class MediaRepository(private val context: Context) {
         val music = list.filter { it.packageName in musicPackages }
         val best = music.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: music.firstOrNull()
         if (best?.sessionToken != controller?.sessionToken) {
+            itemGeneration++
             controller?.unregisterCallback(callback)
             controller = best
             best?.registerCallback(callback)
@@ -177,6 +187,12 @@ class MediaRepository(private val context: Context) {
         val meta = c.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        val id = meta?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+        if (id != mediaId || title != _state.value.title || artist != _state.value.artist) {
+            mediaId = id
+            itemGeneration++
+        }
+        val playback = c.playbackState
         val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0
         val key = artKeyOf(c.packageName, meta, title, artist, durationMs)
         if (key != artKey) {
@@ -196,12 +212,15 @@ class MediaRepository(private val context: Context) {
             art = if (resolved) artCache else null,
             // The app icon is not album artwork: it must not tint the card while the real cover loads.
             artIsPlaceholder = resolved && artCachePlaceholder,
-            playing = c.playbackState?.state == PlaybackState.STATE_PLAYING,
+            playing = playback?.state == PlaybackState.STATE_PLAYING,
             packageName = c.packageName,
             durationMs = durationMs,
-            positionMs = c.playbackState?.position ?: 0,
-            positionAt = c.playbackState?.lastPositionUpdateTime ?: 0,
-            speed = c.playbackState?.playbackSpeed ?: 1f,
+            positionMs = playback?.position ?: 0,
+            positionAt = playback?.lastPositionUpdateTime ?: 0,
+            speed = playback?.playbackSpeed ?: 1f,
+            canSeek = MediaSessionActionPolicy.supports(playback?.actions ?: 0L, PlaybackState.ACTION_SEEK_TO),
+            podcastGenre = isPodcastGenre(meta?.getString(MediaMetadata.METADATA_KEY_GENRE)),
+            itemGeneration = itemGeneration,
         )
         if (!resolved) resolveArt(meta, key)
     }
@@ -314,6 +333,12 @@ class MediaRepository(private val context: Context) {
         controller?.let { dispatch(it, PlaybackState.ACTION_SEEK_TO) { controls -> controls.seekTo(ms.coerceAtLeast(0)) } }
     }
 
+    internal fun jumpPodcast(item: Long, forward: Boolean, selected: Boolean) {
+        val current = state.value
+        if (current.itemGeneration != item) return
+        current.podcastTargetMs(SystemClock.elapsedRealtime(), forward, selected)?.let(::seekTo)
+    }
+
     /**
      * Nothing is playing and no music app has a session: start the last one. First a plain "play" media
      * key, which wakes most players where they stopped without opening them; if no session shows up, the
@@ -364,6 +389,28 @@ class MediaRepository(private val context: Context) {
 
     fun volumeUp() = audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
     fun volumeDown() = audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+
+    /** Only the full player supplies its own level feedback. Other surfaces keep the system UI. */
+    internal fun adjustMusicVolume(raise: Boolean) {
+        val direction = if (raise) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0) }
+    }
+
+    internal fun musicVolumePercent(): Int? = runCatching {
+        val stream = AudioManager.STREAM_MUSIC
+        val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(stream) else 0
+        volumePercent(audio.getStreamVolume(stream), min, audio.getStreamMaxVolume(stream))
+    }.getOrNull()
+
+    /** Refresh on hardware-key changes too. Settings is a notification source only. */
+    internal fun observeMusicVolume(refresh: () -> Unit): () -> Unit {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) = refresh()
+        }
+        runCatching { resolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer) }
+        return { runCatching { resolver.unregisterContentObserver(observer) } }
+    }
 
     private companion object {
         const val WAKE_WAIT_MS = 2500L

@@ -1,12 +1,26 @@
 package com.ridedeck.app.ui
 
+import android.os.SystemClock
 import android.text.format.DateFormat
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.Dp
+import com.ridedeck.app.data.Geo
+import com.ridedeck.app.data.GeoPoint
+import com.ridedeck.app.data.LocationFixPolicy
+import com.ridedeck.app.data.hasFreshFix
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,18 +39,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -77,9 +84,9 @@ fun NavCard(
     onEndRoute: (() -> Unit)? = null,
     roadEvent: RoadEvent? = null,
     mapFallback: MapFallback? = null,
+    onSearch: () -> Unit = onOpenMap,
 ) {
     val shape = RoundedCornerShape(28.dp)
-    // The card's static map tile follows the dashboard palette; the live mini map gets isDay below.
     val palette = LocalDeckPalette.current
     val context = LocalContext.current
     val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
@@ -88,6 +95,10 @@ fun NavCard(
     // from the value made the later null check look redundant to the compiler.
     val activeManeuver = if (nav.turnByTurn) maneuver else null
     val guiding = activeManeuver != null || nav.approximateGuidance
+    // Expire a last fix even when the provider stops emitting. Do not ask for another fix here.
+    val fresh = !guiding && rememberFreshPanelFix(me)
+    val idleMap = !guiding && !lowPower && (fresh || mapFallback != null)
+    val shade = if (palette.isDay) Color(0xFFF7F9FC) else Color(0xFF101E33)
     // Share the mini-map overlay press so the whole clipped card moves together.
     val press = remember { MutableInteractionSource() }
     Box(
@@ -100,8 +111,25 @@ fun NavCard(
             .border(1.dp, palette.border, shape),
     ) {
         if (guiding) {
-            // Live map while guiding: the same route the full map shows, at a glance.
             MiniMap(nav.route, nav.progressIndex, nav.progressFraction, nav.destination, me, isDay, lowPower, mapFallback = mapFallback)
+        } else {
+            if (idleMap) {
+                MiniMap(
+                    null, 0, 0.0, null, me, isDay, lowPower,
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.62f),
+                    mapFallback = mapFallback, idle = true,
+                )
+            } else {
+                // No invented road, route or position in the absence of a usable fix.
+                Box(Modifier.fillMaxSize().background(if (palette.isDay) palette.cardHigh else Color(0xFF172941)))
+                Icon(Icons.Rounded.Map, null, tint = palette.muted.copy(alpha = 0.17f),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.36f).aspectRatio(1f).padding(12.dp))
+            }
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                0f to shade, 0.38f to shade, 0.48f to shade.copy(alpha = 0.90f), 0.7f to Color.Transparent,
+            )))
+        }
+        if (guiding || idleMap) {
             // The map view swallows touches; this clear layer on top passes a tap on to the card.
             Box(
                 Modifier.fillMaxSize()
@@ -109,13 +137,6 @@ fun NavCard(
                     .clearAndSetSemantics { }
                     .pressClickable(pressedScale = NAV_CARD_PRESS_SCALE, interactionSource = press, onClick = onOpenMap)
             )
-        } else {
-            MapBackdrop(palette.isDay)
-            val shade = if (palette.isDay) Color.White else Color.Black
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                0f to shade.copy(alpha = 0.66f), 0.46f to shade.copy(alpha = 0.42f),
-                0.7f to Color.Transparent, 1f to shade.copy(alpha = 0.15f),
-            )))
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val cardHeight = maxHeight - 28.dp
@@ -128,12 +149,13 @@ fun NavCard(
                         Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Color(0x80000000)))
                     )
                 )
+            }
+            if (guiding || idleMap) {
                 // The live tiles are OpenFreeMap/OSM data: keep the attribution in the corner, above the
                 // pointer layer so its own tap opens the credit links instead of the map.
                 MapCredit(Modifier.align(Alignment.BottomEnd).padding(6.dp).testTag("nav-map-credit"))
             }
             Box(Modifier.fillMaxSize().padding(14.dp)) {
-            if (weather != null && cardWidth >= 300.dp && !guiding) WeatherChip(weather, Modifier.align(Alignment.TopEnd))
             if (nav.approximateGuidance) {
                 RouteDestination(nav)
             } else if (activeManeuver != null) {
@@ -187,66 +209,13 @@ fun NavCard(
                     )
                 }
             } else {
-                val preview = nav.destination?.takeIf { nav.route != null }
-                val actionColor = if (palette.isDay) palette.cardHigh else Color(0x38FFFFFF)
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.nav_title) + "  ›", fontSize = cappedSp(18f),
-                        lineHeight = cappedSp(22f), fontWeight = FontWeight.Bold, color = palette.text, maxLines = 1)
-                    // One tap from the dashboard to a route home or to work. The row is bounded rather
-                    // than horizontally scrollable: at font 2 a scroll row measured the second button
-                    // past the card's right edge (401.9 dp on a 380 dp card). At most two equal columns
-                    // stay inside it, and the label scales down with cappedSp instead of leaving the card.
-                    val quickActions = remember(places) {
-                        places.filter { it.kind != PlaceKind.FAVORITE }.take(2)
-                    }
-                    if (quickActions.isEmpty() || driving || preview != null) {
-                        if (cardHeight >= 150.dp) {
-                            Text(
-                                preview?.name ?: stringResource(if (driving) R.string.panel_no_route else R.string.nav_empty_hint),
-                                fontSize = cappedSp(15f), lineHeight = cappedSp(18f), color = palette.textSecondary,
-                                modifier = Modifier.fillMaxWidth(0.61f),
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        PillButton(
-                            text = stringResource(if (preview != null) R.string.panel_preview else R.string.dock_map),
-                            color = actionColor, onClick = onOpenMap, textColor = palette.text,
-                            modifier = Modifier.testTag("nav-pick-on-map"),
-                            minHeight = 64.dp, horizontalPadding = if (cardWidth < 300.dp) 12.dp else 18.dp,
-                            fontSize = cappedSp(19f), singleLine = true,
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            quickActions.forEach { sp ->
-                                val label = stringResource(
-                                    if (sp.kind == PlaceKind.HOME) R.string.go_home else R.string.go_work
-                                )
-                                val destination = sp.place.name.trim()
-                                val description = if (destination.isEmpty()) {
-                                    label
-                                } else {
-                                    stringResource(R.string.nav_quick_action_desc, label, destination)
-                                }
-                                PillButton(
-                                    text = label,
-                                    color = actionColor,
-                                    onClick = { onGoTo(sp.place) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag(if (sp.kind == PlaceKind.HOME) "nav-quick-home" else "nav-quick-work")
-                                        .semantics { contentDescription = description },
-                                    textColor = palette.text,
-                                    horizontalPadding = 8.dp,
-                                    minHeight = 64.dp,
-                                    fontSize = cappedSp(20f, maxScale = 1.2f),
-                                    singleLine = true,
-                                )
-                            }
-                        }
-                    }
-                }
+                IdleNavigation(
+                    places = places, weather = weather,
+                    location = if (fresh && mapFallback == null) me else null,
+                    preview = nav.destination?.takeIf { nav.route != null },
+                    locked = driving || nav.navigating, showCredit = idleMap,
+                    onOpenMap = onOpenMap, onSearch = onSearch, onGoTo = onGoTo,
+                )
             }
             }
         }
@@ -358,51 +327,124 @@ internal fun ManeuverRow(
 }
 
 @Composable
-private fun WeatherChip(weather: WeatherSnapshot, modifier: Modifier = Modifier) {
+private fun rememberFreshPanelFix(me: LocationState): Boolean {
+    var fresh by remember(me) { mutableStateOf(me.hasFreshFix(System.currentTimeMillis(), SystemClock.elapsedRealtime())) }
+    LaunchedEffect(me) {
+        if (!fresh) return@LaunchedEffect
+        val age = if (me.elapsedRealtimeMs > 0L) SystemClock.elapsedRealtime() - me.elapsedRealtimeMs
+            else System.currentTimeMillis() - me.fixAtMs
+        delay((LocationFixPolicy.MAX_AGE_MS - age).coerceIn(0L, LocationFixPolicy.MAX_AGE_MS))
+        fresh = false
+    }
+    return fresh
+}
+
+/** A nearby saved address is usable without submitting the driver's coordinates to a geocoder. */
+internal fun panelAddress(location: LocationState?, places: List<SavedPlace>): String? {
+    if (location?.accuracyM == null || location.accuracyM !in 1..40) return null
+    val here = GeoPoint(location.lat, location.lon)
+    val nearest = places.minByOrNull { Geo.distance(here, it.place.point) }?.place ?: return null
+    if (Geo.distance(here, nearest.point) > 40.0) return null
+    return nearest.detail.substringBefore(',').trim().ifBlank { nearest.name.trim() }.takeIf { it.isNotEmpty() }
+}
+
+@Composable
+private fun IdleNavigation(
+    places: List<SavedPlace>, weather: WeatherSnapshot?, location: LocationState?, preview: Place?,
+    locked: Boolean, showCredit: Boolean, onOpenMap: () -> Unit, onSearch: () -> Unit, onGoTo: (Place) -> Unit,
+) {
     val palette = LocalDeckPalette.current
-    // Cyan is reserved for the night chip; on the light day cardHigh it is too low-contrast.
-    val tint = if (weather.iceRisk && !palette.isDay) DeckColors.Cyan else palette.text
-    Row(
-        modifier = modifier.clip(RoundedCornerShape(16.dp))
-            .background(if (palette.isDay) palette.cardHigh else Color(0xCC0B1118))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(WeatherMath.emoji(weather.code), fontSize = 18.sp)
-        Text("${weather.tempC}°", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.padding(start = 6.dp))
-        if (weather.iceRisk) Text("❄", fontSize = 16.sp, modifier = Modifier.padding(start = 4.dp))
+    val quickActions = remember(places, locked, preview) {
+        if (locked || preview != null) emptyList() else places.filter { it.kind != PlaceKind.FAVORITE }.take(2)
+    }
+    val address = remember(location, places) { panelAddress(location, places) }
+    val title = preview?.name ?: address ?: stringResource(R.string.nav_title)
+    val search = !locked && preview == null
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val footer = if (showCredit) 14.dp else 0.dp
+        val available = maxHeight - footer - 64.dp
+        val columnWidth = (maxWidth * 0.43f).coerceIn(136.dp, 204.dp).coerceAtMost(maxWidth)
+        val showAction = quickActions.isEmpty() || maxWidth >= 64.dp + 72.dp * quickActions.size
+        val iconOnly = quickActions.isNotEmpty() && maxWidth < columnWidth + 120.dp * quickActions.size
+        Column(Modifier.fillMaxSize().padding(bottom = footer)) {
+            Column(Modifier.weight(1f).width(columnWidth), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (weather != null && available >= 60.dp) {
+                    WeatherChip(weather)
+                }
+                Text(
+                    title, fontSize = cappedSp(if (available >= 80.dp) 25f else 19f),
+                    lineHeight = cappedSp(if (available >= 80.dp) 30f else 24f),
+                    fontWeight = FontWeight.Bold, color = palette.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showAction) {
+                    PanelMapAction(
+                        if (iconOnly) 64.dp else columnWidth, search, iconOnly, preview != null,
+                        if (search) onSearch else onOpenMap,
+                    )
+                }
+                for (sp in quickActions) {
+                    val home = sp.kind == PlaceKind.HOME
+                    val label = stringResource(if (home) R.string.go_home else R.string.go_work)
+                    val destination = sp.place.name.trim()
+                    val description = if (destination.isEmpty()) label
+                        else stringResource(R.string.nav_quick_action_desc, label, destination)
+                    PillButton(
+                        text = label, color = if (palette.isDay) palette.cardHigh else Color(0xFF2A3D53),
+                        onClick = { onGoTo(sp.place) },
+                        modifier = Modifier.weight(1f).testTag(if (home) "nav-quick-home" else "nav-quick-work")
+                            .semantics { contentDescription = description },
+                        textColor = palette.text, horizontalPadding = 6.dp, minHeight = 64.dp,
+                        fontSize = cappedSp(17f, maxScale = 1.2f), singleLine = true,
+                    )
+                }
+            }
+        }
+        if (weather != null && available < 60.dp) WeatherChip(weather, Modifier.align(Alignment.TopEnd))
     }
 }
 
-/** Stylised street grid with a route and a position marker — evokes the CarPlay map tile. */
 @Composable
-private fun MapBackdrop(day: Boolean) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        // The static tile is not a MapLibre view; match the dashboard's day/night palette here.
-        val minor = if (day) Color(0xFFDCE4EE) else Color(0xFF1E2C3A)
-        val major = if (day) Color(0xFFC0CEDF) else Color(0xFF2B3E52)
-        drawRect(if (day) Color(0xFFF7F9FC) else Color(0xFF101820))
-        val thin = 5.dp.toPx()
-        val thick = 12.dp.toPx()
-        listOf(0.18f, 0.5f, 0.82f).forEach { drawLine(minor, Offset(0f, h * it), Offset(w, h * it), thin) }
-        // Leave room for the map button even on a narrow card with large text.
-        val startX = if (w < 328.dp.toPx()) w * 0.70f else w * 0.61f
-        val endX = startX + w * 0.18f
-        listOf(w * 0.15f, startX, endX, w * 0.96f).forEach { drawLine(minor, Offset(it, 0f), Offset(it, h), thin) }
-        drawLine(major, Offset(0f, h * 0.7f), Offset(w, h * 0.3f), thick, StrokeCap.Round)
-        drawLine(major, Offset(w * 0.3f, h), Offset(w * 0.62f, 0f), thick, StrokeCap.Round)
+private fun PanelMapAction(width: Dp, search: Boolean, iconOnly: Boolean, preview: Boolean, onClick: () -> Unit) {
+    val palette = LocalDeckPalette.current
+    val label = stringResource(when {
+        preview -> R.string.panel_preview
+        search -> R.string.panel_search_place
+        else -> R.string.dock_map
+    })
+    val shape = RoundedCornerShape(32.dp)
+    Row(
+        Modifier.width(width).height(64.dp).testTag("nav-pick-on-map")
+            .clip(shape).background(if (palette.isDay) palette.cardHigh else Color(0xFF2A3D53))
+            .border(1.dp, palette.muted.copy(alpha = 0.32f), shape)
+            .pressClickable(onClick = onClick).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            if (search) Icons.Rounded.Search else Icons.Rounded.Map, if (iconOnly) label else null,
+            tint = if (palette.isDay) DeckColors.RouteBlue else Color(0xFFA4D2FF), modifier = Modifier.size(26.dp),
+        )
+        if (!iconOnly) Text(
+            label, fontWeight = FontWeight.SemiBold, color = palette.text, maxLines = 1, softWrap = false,
+            autoSize = TextAutoSize.StepBased(minFontSize = cappedSp(11f), maxFontSize = cappedSp(21f)),
+        )
+    }
+}
 
-        val route = Path().apply {
-            moveTo(startX, h * 0.74f)
-            lineTo(startX, h * 0.5f)
-            lineTo(endX, h * 0.5f)
-            lineTo(endX, h * 0.35f)
-        }
-        drawPath(route, DeckColors.Blue, style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(Color.White, 13.dp.toPx(), Offset(startX, h * 0.74f))
-        drawCircle(DeckColors.Blue, 9.dp.toPx(), Offset(startX, h * 0.74f))
-        drawCircle(DeckColors.Red, 8.dp.toPx(), Offset(endX, h * 0.35f))
+@Composable
+private fun WeatherChip(weather: WeatherSnapshot, modifier: Modifier = Modifier) {
+    val palette = LocalDeckPalette.current
+    val tint = if (weather.iceRisk && !palette.isDay) DeckColors.Cyan else palette.text
+    Row(modifier.clip(RoundedCornerShape(12.dp))
+        .background(if (palette.isDay) Color(0xFFF7F9FC) else Color(0xFF101E33)),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(WeatherMath.emoji(weather.code), fontSize = cappedSp(21f), maxLines = 1)
+        Text("${weather.tempC}°", fontSize = cappedSp(22f), fontWeight = FontWeight.Bold,
+            color = tint, modifier = Modifier.padding(start = 6.dp), maxLines = 1)
+        if (weather.iceRisk) Text("❄", fontSize = cappedSp(16f), modifier = Modifier.padding(start = 4.dp))
     }
 }

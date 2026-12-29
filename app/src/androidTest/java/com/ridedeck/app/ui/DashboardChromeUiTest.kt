@@ -236,26 +236,22 @@ class DashboardChromeUiTest {
         compose.runOnIdle { assertEquals(1, opened) }
     }
 
-    @Test fun parkedMapButtonClearsThePositionMarkerAtLargeFont() {
+    @Test fun parkedSearchStaysInsideCardWithoutAPretendRouteAtLargeFont() {
+        var opened = 0
         renderAt(280.dp, 140.dp) {
             NavCard(
                 nav = NavUi(), places = emptyList(), weather = null, me = LocationState(),
-                isDay = false, lowPower = false, onOpenMap = {}, onGoTo = {},
+                isDay = false, lowPower = false, onOpenMap = { opened++ }, onGoTo = {},
                 modifier = Modifier.fillMaxSize().testTag("parked-map"),
             )
         }
-        val button = compose.onNodeWithText(string(R.string.dock_map))
-        assertTargetAtLeast64("open map", button)
-        val card = compose.onNodeWithTag("parked-map")
-        val bounds = card.getUnclippedBoundsInRoot()
-        val pixels = card.captureToImage().toPixelMap()
-        // Sample the blue centre across the marker, allowing for its 4 dp white rim.
-        val marker = (0 until pixels.width).first { x ->
-            val color = pixels[x, (pixels.height * 0.74f).toInt()]
-            color.blue - color.red > 0.6f
-        }
-        val markerLeft = bounds.left + (bounds.right - bounds.left) * (marker.toFloat() / pixels.width) - 4.dp
-        assertTrue("map button crowds the marker", button.getUnclippedBoundsInRoot().right + 4.dp <= markerLeft)
+        val button = compose.onNodeWithTag("nav-pick-on-map", useUnmergedTree = true)
+        compose.onNodeWithText(string(R.string.panel_search_place), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("nav-map-credit", useUnmergedTree = true).assertDoesNotExist()
+        assertTargetAtLeast64("place search", button)
+        assertInside("place search", button, compose.onNodeWithTag("parked-map").getUnclippedBoundsInRoot())
+        button.performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test fun parkedMusicCardKeepsItsActionInsideShortLandscapeAtLargeFont() {

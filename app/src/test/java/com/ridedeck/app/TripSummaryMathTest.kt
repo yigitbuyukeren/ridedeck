@@ -11,6 +11,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TripSummaryMathTest {
+    @Test fun rollingWindowsUseLocalDatesAndIgnoreInvalidOrFutureRecords() {
+        val zone = java.time.ZoneId.of("Europe/Istanbul")
+        val now = java.time.Instant.parse("2026-12-29T09:00:00Z")
+        val day = now.atZone(zone).toLocalDate()
+        fun at(daysAgo: Long, distance: Double = 1000.0): Trip {
+            val start = day.minusDays(daysAgo).atStartOfDay(zone).toInstant().toEpochMilli()
+            return Trip(daysAgo, start, start + 90_000L, TripStats(distance, 60_000L, 70))
+        }
+        val rows = listOf(at(-1), at(0), at(1), at(6), at(7), at(29), at(30), at(3, Double.NaN))
+        val week = TripSummaryMath.trend(rows, now, zone, 7)
+        assertEquals(3, week.total.tripCount)
+        assertEquals(1, week.total.omittedCount)
+        assertEquals(listOf(1, 0, 0, 0, 0, 1, 1), week.buckets.map { it.tripCount })
+        val month = TripSummaryMath.trend(rows, now, zone, 30)
+        assertEquals(listOf(1, 0, 0, 0, 2, 2), month.buckets.map { it.tripCount })
+        assertEquals(5000.0, month.total.distanceM, 0.0)
+        assertEquals(450_000L, month.total.totalMs)
+        assertEquals(day, month.buckets.last().periodEndInclusive)
+    }
+
     private fun trip(
         startedAt: String,
         durationMs: Long = 3_600_000,

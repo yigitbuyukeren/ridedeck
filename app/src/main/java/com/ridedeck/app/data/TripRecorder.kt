@@ -38,6 +38,25 @@ class TripRecorder(
 
     private val _recording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = _recording
+    private val _liveTrip = MutableStateFlow<LiveTripStats?>(null)
+    val liveTrip: StateFlow<LiveTripStats?> = _liveTrip
+    private var liveTotals = TripMath.Accumulator()
+    private var liveStart = 0L
+
+    private fun addLivePoint(point: TripPoint) {
+        liveTotals.add(point)
+        val stats = liveTotals.stats
+        _liveTrip.value = LiveTripStats(stats.distanceM, point.t - liveStart, stats.avgKmh)
+    }
+
+    private fun resetRecording() {
+        tripId = null
+        _recording.value = false
+        _liveTrip.value = null
+        liveTotals = TripMath.Accumulator()
+        startStreak = 0
+    }
+
     private val _outcome = MutableStateFlow<TripOutcome?>(null)
     internal val outcome: StateFlow<TripOutcome?> = _outcome
 
@@ -76,9 +95,7 @@ class TripRecorder(
         // Stop after a disk/database failure. Unfinished rows are recovered on the next start.
         _outcome.value = null
         error.value = true
-        _recording.value = false
-        tripId = null
-        startStreak = 0
+        resetRecording()
         false
     }
 
@@ -106,18 +123,19 @@ class TripRecorder(
                 tripId = id
                 lastMovingAt = point.t
                 _outcome.value = null
+                liveStart = point.t
+                addLivePoint(point)
                 _recording.value = true
             }
             return
         }
         withContext(io) { store.addPoint(active, point) }
         if (fix.speedKmh >= MOVING_KMH) lastMovingAt = point.t
-        if (point.t - lastMovingAt > STOP_AFTER_MS) end(active, lastMovingAt)
+        if (point.t - lastMovingAt > STOP_AFTER_MS) end(active, lastMovingAt) else addLivePoint(point)
     }
 
     private suspend fun end(id: Long, endedAt: Long) {
-        tripId = null
-        _recording.value = false
+        resetRecording()
         _outcome.value = withContext(io) { finish(id, endedAt) }
         version.value++
     }
@@ -184,11 +202,7 @@ class TripRecorder(
         val deleted = storageAction { withContext(io) { store.delete(id) } }
         if (deleted) {
             if ((_outcome.value as? TripOutcome.Saved)?.trip?.id == id) _outcome.value = null
-            if (tripId == id) {
-                tripId = null
-                _recording.value = false
-                startStreak = 0
-            }
+            if (tripId == id) resetRecording()
             version.value++
         }
         deleted
@@ -199,9 +213,7 @@ class TripRecorder(
         val deleted = storageAction { withContext(io) { store.deleteAll() } }
         if (deleted) {
             _outcome.value = null
-            tripId = null
-            _recording.value = false
-            startStreak = 0
+            resetRecording()
             version.value++
         }
         deleted
@@ -227,6 +239,18 @@ class TripRecorder(
         var result = emptyList<Trip>()
         storageAction { result = withContext(io) { store.trips() } }
         result
+    }
+
+    // Preview failures are non-fatal and must never cancel an active recording. Build on demand
+    // off the main thread, independently of the recorder mutex, like the history comparison.
+    internal suspend fun preview(id: Long): TripTrace? = withContext(io) {
+        try {
+            TripTrace.from(store.points(id), maxPoints = 180).takeIf { it.pointCount > 0 }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun points(id: Long): List<TripPoint> = mutex.withLock {

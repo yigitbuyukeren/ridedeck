@@ -12,6 +12,14 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Pano, müzik, telefon ve yolculuklar (henüz yayımlanmadı)
+
+- Parkta **Yer ara** hedef klavyesini açar. Sürüş sırasında arama girişi kapalıdır. Kadrandaki canlı kayıt özeti kaydedilmiş yolculuklarla aynı mesafe ve hareket hesabını kullanır.
+- Müzik ekranında ses ayarı kapağın altındadır. Yaklaşan dönüş oynatma durumuyla aynı satırı paylaşır. Uygun podcast oturumlarında 15 saniye ileri ve geri sarma desteklenir.
+- Telefon ekranında favoriler, gerçek cevapsız çağrı filtresi ve numara seçimi var. Kişiler ad veya numarayla aranabilir. Tuş takımı T9 ile ad eşleştirir. Kişi önerisi numarayı doldurur, arama için ayrı dokunuş gerekir.
+- Yolculuklarda 7 ve 30 günlük grafik, listeyle birlikte cihazdaki GPS izinin önizlemesi ve ayrı kayıt koşulları var. Sürüşte geçmiş ve silme işlemleri gizlenir.
+- **Doğrulama** · JDK 17 ile debug JVM 988/988, lintDebug 0 hata, 94 uyarı ve 3 ipucu. Debug APK ve Android test paketi derlendi. API 35 emülatöründe değişen ekranlara yönelik 73 test geçti. İlk koşuda ses düğmesinin sınır ölçümü ve test penceresinin yönü sorun çıkardı. Ses hedefi 68 dp yapıldı, yolculuk ayrıntı düğmesi sabitlendi ve geniş pencere testi ayrı kuruldu. Son koşuda sürüşe geçerken özet, geçmiş kilidi ve kesintili GPS izi de doğrulandı. Gerçek cihaz, saha ve yayın kontrolleri bu çalışmanın dışında.
+
 ## 2026-12-29 — Kalıcı kişisel güzergâh hafızası ve otomatik ETA (henüz yayımlanmadı)
 
 - **Kalıcı hız hafızası** · `trips.db` v3 (`speed_memory`) tablosu tamamlanan sürüşlerden yönlü yol hücresi hızlarını cihaz içinde saklar (son 90 gün), mevcut geçmişi açılışta geriye dönük doldurur ve sürüş/geçmiş silindiğinde temizler.

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_missed">Cevapsız</string>
+    <string name="phone_incoming">Gelen</string>
+    <string name="phone_outgoing">Giden</string>
+    <string name="phone_rejected">Reddedilen</string>
+    <string name="phone_blocked">Engellenen</string>
+    <string name="phone_empty_missed">Cevapsız arama yok</string>
+    <string name="phone_call_person">%1$s kişisini ara</string>
+    <string name="phone_pick_number">%1$s için numara seç</string>
+    <string name="phone_search">Kişi ara</string>
+    <string name="phone_search_label">İsim veya numara ara</string>
+    <string name="phone_search_locked">Yazma kapalı</string>
+    <string name="phone_clear_search">Aramayı temizle</string>
+    <string name="phone_alphabet">A–Z</string>
+    <string name="phone_letter_filter">%1$s harfi</string>
+    <string name="phone_no_match">Kişi bulunamadı</string>
+    <string name="phone_show_all">Tümünü göster</string>
+    <plurals name="phone_many_numbers">
+        <item quantity="one">%1$d numara · %2$s</item>
+        <item quantity="other">%1$d numara · %2$s</item>
+    </plurals>
+    <string name="phone_close">Kapat</string>
+    <string name="phone_pick_letter">Harf seç</string>
+    <string name="phone_mobile">Cep</string>
+    <string name="phone_work">İş</string>
+    <string name="phone_home">Ev</string>
+    <string name="phone_other">Diğer</string>
+    <string name="phone_locked">Sürüş kilidi</string>
+    <string name="phone_ready">Numara hazır</string>
+    <string name="phone_t9_hint">Üç rakamla isim veya numara bul.</string>
+    <string name="phone_last_outgoing">Son aranan</string>
+    <string name="phone_fill_number">%1$s, %2$s numarasını doldur</string>
+    <string name="phone_plus">0, artı için basılı tut</string>
+</resources>

@@ -96,7 +96,7 @@ ViewModel'in ürettiği `gps` akışı üç ayrı bilgi taşır:
 | Navigasyon | `NavigationController.kt`, `NavigationRideLifecycle.kt`, `RouteSnap.kt`, `Geo.kt`, `GuidanceMath.kt` | Arama, rota, eşleme, anons ve yeniden rota |
 | Ağ servisleri | `Http.kt`, `ProviderThrottle.kt`, `RouteRepository.kt`, `Fuel.kt`, `Weather.kt`, `SpeedLimit.kt` | `ProviderHttp` sınırı; iptal ve sağlayıcı bazlı eşzamanlılık/aralık |
 | Güvenlik | `RideSafety.kt`, `Sos.kt`, `SosAndroid.kt`, `RideReadiness.kt`, `MessagePrivacy.kt` | Kaza algılama, SMS ve bildirim gizliliği |
-| Yolculuklar | `RideTracking.kt`, `TripRecorder.kt`, `TripStore.kt`, `TripStats.kt` | Otomatik kayıt, SQLite geçmişi |
+| Yolculuklar | `RideTracking.kt`, `TripRecorder.kt`, `TripStore.kt`, `TripStats.kt` | Otomatik kayıt, canlı mesafe ve hareket süresi, SQLite geçmişi |
 | Kalıcılık | `SavedPlaces.kt`, `ActiveTrip.kt`, `RouteGeometryStore.kt`, `RouteGeometryPersistence.kt` | Yerel JSON/SQLite/AtomicFile |
 | Harita ve çevrimdışı | `OfflineMaps.kt`, `OfflinePlan.kt`, `OfflineRegions.kt` | Mevcut bölgeler korunur; yeni indirme kapalı |
 | Telefon ve medya | `CallRepository.kt`, `MediaRepository.kt`, `Phone.kt`, `Voice.kt`, `CallCapability.kt`, `CallerNamePolicy.kt` | Bildirim erişimi, çağrı yeteneği ve TTS |
@@ -105,6 +105,10 @@ ViewModel'in ürettiği `gps` akışı üç ayrı bilgi taşır:
 ### `ui/` ve `service/`
 
 `DashboardScreen` pano, harita, müzik ve telefon ekranlarını; ayrıca Ayarlar, yolculuk geçmişi, izin sayfası, "Sürüşe hazır mı?" paneli, arama ekranı ve SOS geri sayımını yönetir. `MapScreen` MapLibre haritasını, arama/rota panellerini, kayıtlı yerleri ve benzinlik duraklarını içerir. `SettingsScreen`, `TripsScreen`, `PhoneScreen`, `CallScreen`, `NowPlayingScreen` ve `SosUi` diğer büyük ekranlardır.
+
+`TripRecorder` her kabul edilen GPS noktasını `TripMath.Accumulator` ile işler ve koordinat içermeyen `LiveTripStats` yayımlar. Tamamlanan yolculuğun süresi son hareket noktasında kesilir. `TripExplorer` grafikleri yüklü özetlerden oluşturur. Görünen satırların küçük izleri yerel depodan arka planda okunur. İzdeki GPS boşlukları ayrı parçalar olarak çizilir. Tam harita yalnız kullanıcı açınca yüklenir.
+
+`PhoneRepository` Android kişi kimliğini ve hat türünü alır. `PhoneMath` cevapsız aramaları gruplamadan önce ayırır, T9 ve ad aramasını cihazda yapar. `MediaRepository` etkin oturumun sarma yeteneğini ve parça değişimini izler. Ekranda kullanılan ses yüzdesi sistemin medya akışından gelir.
 
 `service/` katmanı Android kabuğudur:
 

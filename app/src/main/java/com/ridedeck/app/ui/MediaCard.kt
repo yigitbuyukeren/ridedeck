@@ -1,6 +1,9 @@
 package com.ridedeck.app.ui
 
-import androidx.compose.foundation.Image
+import android.os.SystemClock
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import com.ridedeck.app.data.DashCard
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -60,6 +64,7 @@ import androidx.palette.graphics.Palette
 import com.ridedeck.app.R
 import com.ridedeck.app.data.MediaRepository
 import com.ridedeck.app.data.MediaState
+import com.ridedeck.app.data.positionAtMs
 
 @Composable
 fun MediaCard(
@@ -106,68 +111,100 @@ fun MediaCard(
                     )
                 }
             }
-            else -> Column(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                // Top: cover, title and artist; a tap on any of it opens the full music screen.
-                Row(
-                    modifier = Modifier.fillMaxWidth().pressClickable(onClick = onOpenNowPlaying),
-                    verticalAlignment = Alignment.CenterVertically,
+            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Reserve both touch rows first. On short landscape panels only the gutters shrink.
+                val vertical = ((maxHeight - 144.dp) / 2).coerceIn(0.dp, 16.dp)
+                val coverHeight = (maxHeight - vertical * 2 - 76.dp).coerceAtLeast(64.dp)
+                val progressFits = maxHeight >= 140.dp
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = vertical),
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // The cover slides like on the music screen; it also breathes a little while music plays.
-                    val coverScale by animateFloatAsState(if (state.playing || reduce) 1f else 0.92f, spring(stiffness = Spring.StiffnessLow), label = "cover")
-                    Box(
-                        modifier = Modifier.size(68.dp).graphicsLayer { scaleX = coverScale; scaleY = coverScale }
-                            .clip(RoundedCornerShape(16.dp)).background(DeckColors.CardHigh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TrackCover(state.title, state.artist, state.art, state.artIsPlaceholder, { media.skipDirection }, 34.dp)
-                    }
-                    AnimatedContent(
-                        targetState = state.title to state.artist,
-                        transitionSpec = { trackTransition(media.skipDirection, reduce) },
-                        modifier = Modifier.weight(1f).padding(start = 14.dp),
-                        label = "cardTitle",
-                    ) { (title, artist) ->
-                        Column {
-                            Text(
-                                title.ifBlank { stringResource(R.string.unknown_track) },
-                                fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(artist, fontSize = 16.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (state.playing) Equalizer(Modifier.padding(start = 10.dp))
-                }
-                // Bottom: volume, previous, play, next, volume across the whole card width.
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    // Five 64 dp targets need 328 dp of content width. Below that, volume lives on
-                    // the full Now Playing screen and the hardware keys; never shrink a target.
-                    val compact = maxWidth < CARD_FULL_CONTROLS_WIDTH
+                    // Top: cover, title and artist; a tap on any of it opens the full music screen.
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = coverHeight)
+                            .pressClickable(onClick = onOpenNowPlaying),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (!compact) {
-                            ControlButton(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.volume_down), 64, soft = true, onClick = media::volumeDown)
+                        // The cover slides like on the music screen; it also breathes a little while music plays.
+                        val coverScale by animateFloatAsState(if (state.playing || reduce) 1f else 0.92f, spring(stiffness = Spring.StiffnessLow), label = "cover")
+                        Box(
+                            modifier = Modifier.size(68.dp).graphicsLayer { scaleX = coverScale; scaleY = coverScale }
+                                .clip(RoundedCornerShape(16.dp)).background(DeckColors.CardHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TrackCover(state.title, state.artist, state.art, state.artIsPlaceholder, { media.skipDirection }, 34.dp)
                         }
-                        ControlButton(Icons.Rounded.SkipPrevious, stringResource(R.string.media_previous), 64, onClick = { media.previous() })
-                        ControlButton(
-                            if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            stringResource(if (state.playing) R.string.media_pause else R.string.play), 72, filled = true,
-                            haptic = if (state.playing) RideHaptic.ToggleOff else RideHaptic.ToggleOn, onClick = media::togglePlay,
-                        )
-                        ControlButton(Icons.Rounded.SkipNext, stringResource(R.string.media_next), 64, onClick = { media.next() })
-                        if (!compact) {
-                            ControlButton(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.volume_up), 64, soft = true, onClick = media::volumeUp)
+                        AnimatedContent(
+                            targetState = state.title to state.artist,
+                            transitionSpec = { trackTransition(media.skipDirection, reduce) },
+                            modifier = Modifier.weight(1f).padding(start = 14.dp),
+                            label = "cardTitle",
+                        ) { (title, artist) ->
+                            Column {
+                                Text(
+                                    title.ifBlank { stringResource(R.string.unknown_track) },
+                                    fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(artist, fontSize = 16.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (state.playing) Equalizer(Modifier.padding(start = 10.dp))
+                    }
+                    if (progressFits) DashboardProgress(state)
+                    // Bottom: volume, previous, play, next, volume across the whole card width.
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        // Five 64 dp targets need 328 dp of content width. Below that, volume lives on
+                        // the full Now Playing screen and the hardware keys; never shrink a target.
+                        val compact = maxWidth < CARD_FULL_CONTROLS_WIDTH
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (!compact) {
+                                ControlButton(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.volume_down), 64, soft = true, onClick = media::volumeDown)
+                            }
+                            ControlButton(Icons.Rounded.SkipPrevious, stringResource(R.string.media_previous), 64, onClick = { media.previous() })
+                            ControlButton(
+                                if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                stringResource(if (state.playing) R.string.media_pause else R.string.play), 72, filled = true,
+                                haptic = if (state.playing) RideHaptic.ToggleOff else RideHaptic.ToggleOn, onClick = media::togglePlay,
+                            )
+                            ControlButton(Icons.Rounded.SkipNext, stringResource(R.string.media_next), 64, onClick = { media.next() })
+                            if (!compact) {
+                                ControlButton(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.volume_up), 64, soft = true, onClick = media::volumeUp)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** A passive indicator. Seeking remains available only in Now Playing. */
+internal fun dashboardProgressFraction(state: MediaState, nowMs: Long): Float? {
+    if (state.durationMs <= 0 || state.positionMs < 0) return null
+    if (state.positionAt <= 0 && (state.playing || state.positionMs == 0L)) return null
+    return state.positionAtMs(nowMs).toFloat() / state.durationMs
+}
+
+@Composable
+private fun DashboardProgress(state: MediaState) {
+    val initial = dashboardProgressFraction(state, SystemClock.elapsedRealtime()) ?: return
+    val fraction by produceState(initial, state) {
+        do {
+            value = dashboardProgressFraction(state, SystemClock.elapsedRealtime()) ?: return@produceState
+            if (!state.playing || state.speed == 0f) break
+            delay(1000)
+        } while (true)
+    }
+    val color = LocalDeckPalette.current.text
+    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(color.copy(alpha = 0.24f))
+        .testTag("dashboard-progress")) {
+        Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(color, CircleShape))
     }
 }
 

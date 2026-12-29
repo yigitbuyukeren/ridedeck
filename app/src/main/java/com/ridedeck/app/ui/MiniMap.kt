@@ -39,17 +39,12 @@ import com.ridedeck.app.data.MapFallback
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.geometry.LatLng
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
-import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 private const val MINI_FULL_FPS = 30
@@ -57,8 +52,7 @@ private const val MINI_LOW_POWER_FPS = 15
 
 /**
  * The dashboard card's own small live map: route line and position, camera following the heading.
- * It is only composed while guidance runs and the full map screen is closed, and runs at a low frame
- * rate (lower still when the phone is hot), so it costs little battery.
+ * Idle previews use a flat camera with fewer frames. The caller omits them in low power mode.
  */
 @Composable
 fun MiniMap(
@@ -71,6 +65,7 @@ fun MiniMap(
     lowPower: Boolean,
     modifier: Modifier = Modifier,
     mapFallback: MapFallback? = null,
+    idle: Boolean = false,
 ) {
     val context = LocalContext.current
     val mapView = remember {
@@ -80,7 +75,8 @@ fun MiniMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
 
-    LaunchedEffect(lowPower) { mapView.setMaximumFps(if (lowPower) MINI_LOW_POWER_FPS else MINI_FULL_FPS) }
+    val fps = if (lowPower || idle) MINI_LOW_POWER_FPS else MINI_FULL_FPS
+    LaunchedEffect(fps) { mapView.setMaximumFps(fps) }
 
     MapLifecycleEffect(mapView)
     MarkerRefresh(map, styleReady)
@@ -115,16 +111,16 @@ fun MiniMap(
         mapFallback = mapFallback,
         follow = true,
         zoom = 15.5,
-        tilt = 38.0,
-        padTopFraction = 0.22,
-        maxFps = if (lowPower) MINI_LOW_POWER_FPS else MINI_FULL_FPS,
+        tilt = if (idle) 0.0 else 38.0,
+        padTopFraction = if (idle) 0.0 else 0.22,
+        maxFps = fps,
         route = route,
         progressIndex = progressIndex,
         progressFraction = progressFraction,
     )
 
     AndroidView(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().background(LocalDeckPalette.current.card),
         factory = {
             mapView.also { mv ->
                 mv.getMapAsync { m ->

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_missed">Missed</string>
+    <string name="phone_incoming">Incoming</string>
+    <string name="phone_outgoing">Outgoing</string>
+    <string name="phone_rejected">Rejected</string>
+    <string name="phone_blocked">Blocked</string>
+    <string name="phone_empty_missed">No missed calls</string>
+    <string name="phone_call_person">Call %1$s</string>
+    <string name="phone_pick_number">Choose a number for %1$s</string>
+    <string name="phone_search">Find contact</string>
+    <string name="phone_search_label">Search by name or number</string>
+    <string name="phone_search_locked">Typing locked</string>
+    <string name="phone_clear_search">Clear search</string>
+    <string name="phone_alphabet">A–Z</string>
+    <string name="phone_letter_filter">Letter %1$s</string>
+    <string name="phone_no_match">No matching contacts</string>
+    <string name="phone_show_all">Show all</string>
+    <plurals name="phone_many_numbers">
+        <item quantity="one">%1$d number · %2$s</item>
+        <item quantity="other">%1$d numbers · %2$s</item>
+    </plurals>
+    <string name="phone_close">Close</string>
+    <string name="phone_pick_letter">Choose a letter</string>
+    <string name="phone_mobile">Mobile</string>
+    <string name="phone_work">Work</string>
+    <string name="phone_home">Home</string>
+    <string name="phone_other">Other</string>
+    <string name="phone_locked">Driving lock</string>
+    <string name="phone_ready">Number ready</string>
+    <string name="phone_t9_hint">Enter three digits to find a name or number.</string>
+    <string name="phone_last_outgoing">Last dialed</string>
+    <string name="phone_fill_number">Fill in %1$s, %2$s</string>
+    <string name="phone_plus">0, hold for plus</string>
+</resources>

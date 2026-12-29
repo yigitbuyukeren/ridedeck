@@ -309,7 +309,7 @@
     <string name="voice_navigation_location_disabled">GPS kapandığı için navigasyon takibi durdu. Konum hizmetini açıp rotayı yeniden başlat.</string>
     <string name="voice_navigation_permission_revoked">Konum izni kaldırıldığı için navigasyon takibi durdu. İzni yeniden verip rotayı başlat.</string>
     <string name="ride_channel">Yolculuk takibi</string>
-    <string name="ride_start">Yolculuğu başlat</string>
+    <string name="ride_start">Takibi başlat</string>
     <string name="ride_stop">Yolculuğu bitir</string>
     <string name="ride_active">Yolculuk takibi açık</string>
     <string name="ride_notification">Ekran kapalıyken de GPS takibi sürüyor. Bitirmek için dokun.</string>

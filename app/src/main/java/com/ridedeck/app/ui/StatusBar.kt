@@ -112,7 +112,12 @@ fun DockStatus(battery: BatteryState) {
             Spacer(Modifier.width(5.dp))
             Text(stringResource(R.string.battery_percent_fmt, level), fontSize = cappedSp(17f), color = percentColor, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         }
-        Text("${battery.tempC.toInt()}°C", fontSize = cappedSp(17f), color = tempColor, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        if (battery.hasReading && battery.tempC.isFinite()) Text(
+            stringResource(R.string.panel_battery_temp, battery.tempC.toInt()),
+            modifier = Modifier.padding(horizontal = 4.dp),
+            autoSize = TextAutoSize.StepBased(minFontSize = cappedSp(10f), maxFontSize = cappedSp(15f)),
+            color = tempColor, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
+        )
     }
 }
 

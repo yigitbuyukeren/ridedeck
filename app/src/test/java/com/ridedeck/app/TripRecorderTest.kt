@@ -64,6 +64,28 @@ class TripRecorderTest {
         store.samples[id] = mutableListOf(TripPoint(startedAt, 0.0, 0.0, 20))
     }
 
+    @Test fun liveStatsUseTheSavedTripRulesAndResetBetweenRides() = runTest {
+        val ride = Ride(this)
+        runCurrent()
+        drive(ride, 1..2)
+        assertNull(ride.recorder.liveTrip.value)
+        drive(ride, 3..74)
+        drive(ride, 115..120)
+        val live = requireNotNull(ride.recorder.liveTrip.value)
+        assertEquals(117_000L, live.elapsedMs)
+        val expected = TripMath.compute(ride.store.points(1))
+        assertEquals(expected.distanceM, live.distanceM, 0.001)
+        assertEquals(76_000L, expected.movingMs)
+        assertEquals(expected.avgKmh, live.avgKmh)
+        assertTrue(ride.recorder.finishCurrent())
+        assertNull(ride.recorder.liveTrip.value)
+        drive(ride, 121..123)
+        assertEquals(LiveTripStats(0.0, 0L, 0), ride.recorder.liveTrip.value)
+        ride.enabled.value = false
+        runCurrent()
+        assertNull(ride.recorder.liveTrip.value)
+    }
+
     @Test fun gpsWhileDisabledStoresNothingAndOnlyThreeFreshReadingsAtEightStartRecording() = runTest {
         val ride = Ride(this)
         ride.enabled.value = false

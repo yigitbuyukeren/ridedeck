@@ -99,6 +99,10 @@ fun DashboardScreen(vm: DashboardViewModel) {
     val themeMode by vm.theme.mode.collectAsStateWithLifecycle()
     val isDay by vm.theme.isDay.collectAsStateWithLifecycle()
     var showMap by remember { mutableStateOf(false) }
+    var focusMapSearch by remember { mutableStateOf(false) }
+    LaunchedEffect(showMap, gps.inputLocked) {
+        if (!showMap || gps.inputLocked) focusMapSearch = false
+    }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showPhone by remember { mutableStateOf(false) }
     val dashSlots by vm.dashSlots.collectAsStateWithLifecycle()
@@ -380,40 +384,52 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         state = mediaState,
                         media = vm.media,
                         onGrantAccess = requestMedia,
+                        navUi = navUi,
+                        inputLocked = gps.inputLocked,
                         modifier = m,
                     )
                 } else if (target == DeckScreen.MAP) {
-                    MapScreen(
-                        onStartNavigation = startNavigation,
-                        onContinueNavigation = continueNavigation,
-                        nav = vm.nav,
-                        history = vm.trips.takeIf { recordTrips },
-                        locationState = vm.locationState,
-                        mapFallback = mapFallback,
-                        speedKmh = gps.speedKmh,
-                        inputLocked = gps.inputLocked,
-                        speedShown = gps.displayKmh,
-                        speedLimit = speedLimit,
-                        roadEvent = roadEvent,
-                        isDay = isDay,
-                        lowPower = lowPower,
-                        places = places,
-                        onSavePlace = vm::savePlace,
-                        onRemovePlace = vm::removePlace,
-                        onClose = { showMap = false },
-                        modifier = m,
-                        recents = recentPlaces,
-                        onClearRecents = vm::clearRecents,
-                        onUndoClearRecents = vm::undoClearRecents,
-                        onGrantLocation = requestLocation,
-                        // Explicit cached-trip retry; no auto route/start. Null would keep the notice text-only.
-                        onRetryCachedNetwork = { vm.retryCachedRouteRestore() },
-                        detourUi = detourUi,
-                        onCalculateDetour = { vm.requestDetourQuote(it) },
-                        onCloseDetour = { vm.detourQuotes.close() },
-                    )
+                    val consumeSearch: (() -> Boolean)? = if (showMap && focusMapSearch) {
+                        {
+                            val open = focusMapSearch && showMap && !vm.gps.value.inputLocked
+                            focusMapSearch = false
+                            open
+                        }
+                    } else null
+                    CompositionLocalProvider(LocalPanelSearch provides consumeSearch) {
+                        MapScreen(
+                            onStartNavigation = startNavigation,
+                            onContinueNavigation = continueNavigation,
+                            nav = vm.nav,
+                            history = vm.trips.takeIf { recordTrips },
+                            locationState = vm.locationState,
+                            mapFallback = mapFallback,
+                            speedKmh = gps.speedKmh,
+                            inputLocked = gps.inputLocked,
+                            speedShown = gps.displayKmh,
+                            speedLimit = speedLimit,
+                            roadEvent = roadEvent,
+                            isDay = isDay,
+                            lowPower = lowPower,
+                            places = places,
+                            onSavePlace = vm::savePlace,
+                            onRemovePlace = vm::removePlace,
+                            onClose = { showMap = false },
+                            modifier = m,
+                            recents = recentPlaces,
+                            onClearRecents = vm::clearRecents,
+                            onUndoClearRecents = vm::undoClearRecents,
+                            onGrantLocation = requestLocation,
+                            // Explicit cached-trip retry; no auto route/start. Null would keep the notice text-only.
+                            onRetryCachedNetwork = { vm.retryCachedRouteRestore() },
+                            detourUi = detourUi,
+                            onCalculateDetour = { vm.requestDetourQuote(it) },
+                            onCloseDetour = { vm.detourQuotes.close() },
+                        )
+                    }
                 } else Column(modifier = m) {
                     val speedCard: @Composable (Modifier) -> Unit = { mod ->
+                        val liveTrip by vm.trips.liveTrip.collectAsStateWithLifecycle()
                         SpeedCard(
                             gps, speedLimit, locationGranted = locationGranted(context) || coarseLocationOnly,
                             mapFallback = mapFallback,
@@ -423,6 +439,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             modifier = mod, onClick = { showTrips = true },
                             tracking = rideState.running, recording = recording, recordTrips = recordTrips,
                             permissionLabel = introRow.actionLabel,
+                            liveTrip = liveTrip.takeIf { recording && recordTrips },
                         )
                     }
                     val navCard: @Composable (Modifier) -> Unit = { mod ->
@@ -430,6 +447,10 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             navUi, places, weather.takeIf { weatherOn },
                             me = locationState, isDay = isDay, lowPower = lowPower, mapFallback = mapFallback,
                             onOpenMap = { showMap = true },
+                            onSearch = { setupWhileParked {
+                                focusMapSearch = true
+                                showMap = true
+                            } },
                             onGoTo = { place -> setupWhileParked {
                                 if (!vm.nav.ui.value.navigating) vm.nav.selectPlace(place)
                                 showMap = true
