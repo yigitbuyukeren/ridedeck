@@ -34,6 +34,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ridedeck.app.R
 import com.ridedeck.app.data.MediaRepository
 import com.ridedeck.app.data.MediaState
+import com.ridedeck.app.data.MusicSources
+import com.ridedeck.app.util.MusicApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -44,6 +46,8 @@ class MediaStatesUiTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val media by lazy { MediaRepository(context) }
+    private val player = MusicApp("Road Music", "test.road.music")
+    private val idle = MediaState(hasAccess = true, sources = MusicSources(listOf(player), player, lastUsed = true))
     private fun string(id: Int) = context.getString(id)
 
     private fun renderAt(width: Dp, height: Dp, fontScale: Float = 2f, content: @Composable () -> Unit) {
@@ -106,7 +110,7 @@ class MediaStatesUiTest {
         compose.setContent {
             DeckTheme {
                 MediaCard(
-                    state = MediaState(hasAccess = true, hasSession = false),
+                    state = idle,
                     media = media,
                     onGrantAccess = {},
                     onOpenNowPlaying = {},
@@ -116,9 +120,9 @@ class MediaStatesUiTest {
             }
         }
 
-        compose.onNodeWithText(string(R.string.media_not_playing)).assertExists()
-        compose.onNodeWithText(string(R.string.media_empty_hint)).assertExists()
-        compose.onNodeWithText(string(R.string.play)).performClick()
+        compose.onNodeWithTag("idle-vinyl", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.idle_music_last_used)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(R.string.play)).performClick()
 
         compose.runOnIdle { assertEquals(1, resumes) }
     }
@@ -127,6 +131,7 @@ class MediaStatesUiTest {
     fun fullScreenPermissionAndEmptyStatesUseTheSameFakeActionsOnce() {
         var grants = 0
         var resumes = 0
+        var opens = 0
         val state = mutableStateOf(MediaState(hasAccess = false))
         compose.setContent {
             DeckTheme {
@@ -135,6 +140,7 @@ class MediaStatesUiTest {
                     media = media,
                     onGrantAccess = { grants++ },
                     onResumeLast = { resumes++ },
+                    onOpenSource = { opens++ },
                     modifier = Modifier.size(760.dp, 360.dp),
                 )
             }
@@ -144,16 +150,82 @@ class MediaStatesUiTest {
         compose.onNodeWithText(string(R.string.grant_access)).performClick()
         compose.runOnIdle { assertEquals(1, grants) }
 
-        compose.runOnIdle { state.value = MediaState(hasAccess = true, hasSession = false) }
+        compose.runOnIdle { state.value = idle }
         compose.waitForIdle()
 
-        compose.onNodeWithText(string(R.string.media_not_playing)).assertExists()
-        compose.onNodeWithText(string(R.string.media_empty_hint)).assertExists()
-        compose.onNodeWithText(string(R.string.play)).performClick()
+        compose.onNodeWithTag("idle-vinyl", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.idle_music_last_used)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.idle_music_launch)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, opens)
+            assertEquals(0, resumes)
+        }
+        compose.onNodeWithContentDescription(string(R.string.play)).performClick()
         compose.runOnIdle {
             assertEquals(1, grants)
             assertEquals(1, resumes)
         }
+    }
+
+    @Test
+    fun idleSelectionIsParkedOnlyAndPlayIsSeparate() {
+        val other = MusicApp("Second player", "test.player.two")
+        val locked = mutableStateOf(false)
+        val selected = mutableStateOf(player)
+        var plays = 0
+        renderAt(600.dp, 320.dp, 1f) {
+            NowPlayingScreen(
+                idle.copy(sources = MusicSources(listOf(player, other), selected.value)),
+                media, {}, Modifier.fillMaxSize(), onResumeLast = { plays++ },
+                inputLocked = locked.value, onSelectSource = { selected.value = it },
+            )
+        }
+        compose.onNodeWithTag("idle-source-${other.packageName}").performClick()
+        compose.runOnIdle {
+            assertEquals(other, selected.value)
+            assertEquals(0, plays)
+            locked.value = true
+        }
+        compose.onNodeWithTag("idle-sources").assertDoesNotExist()
+        compose.onNodeWithText(other.label).assertIsDisplayed()
+        compose.onNodeWithTag("idle-play").performClick()
+        compose.runOnIdle { assertEquals(1, plays) }
+    }
+
+    @Test
+    fun unavailablePlayerCannotStartAndPausedSessionKeepsArtworkAndControls() {
+        val current = mutableStateOf(MediaState(hasAccess = true))
+        renderAt(320.dp, 172.dp, 1f) {
+            MediaCard(current.value, media, {}, {}, Modifier.fillMaxSize(), onResumeLast = { error("Unexpected playback") })
+        }
+        compose.onNodeWithText(string(R.string.media_no_player)).assertIsDisplayed()
+        compose.onNodeWithTag("idle-play").assertDoesNotExist()
+        compose.runOnIdle { current.value = idle }
+        assertTarget(string(R.string.play))
+        compose.runOnIdle {
+            current.value = MediaState(hasAccess = true, hasSession = true, playing = false,
+                title = "Paused song", artist = "Test", durationMs = 180_000L)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("idle-vinyl", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Paused song").assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(R.string.media_next)).assertIsDisplayed()
+        compose.runOnIdle { current.value = idle }
+        compose.waitForIdle()
+        compose.onNodeWithTag("idle-play").assertIsDisplayed()
+        compose.onNodeWithText("Paused song").assertDoesNotExist()
+    }
+
+    @Test
+    fun dashboardVinylOpensThePlayerWithoutPlaybackAtLargeFont() {
+        var opens = 0
+        renderAt(280.dp, 145.dp) {
+            MediaCard(idle, media, {}, { opens++ }, Modifier.fillMaxSize().testTag(MEDIA_CARD),
+                onResumeLast = { error("Unexpected playback") })
+        }
+        compose.onNodeWithTag("idle-vinyl").performClick()
+        assertTarget(string(R.string.play), compose.onNodeWithTag(MEDIA_CARD).getUnclippedBoundsInRoot())
+        compose.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test
@@ -216,7 +288,7 @@ class MediaStatesUiTest {
         compose.setContent {
             DeckTheme(isDay = day.value) {
                 MediaCard(
-                    state = MediaState(hasAccess = true, hasSession = false),
+                    state = idle,
                     media = media,
                     onGrantAccess = {},
                     onOpenNowPlaying = {},
@@ -232,8 +304,8 @@ class MediaStatesUiTest {
         compose.waitForIdle()
         val nightPixels = compose.onNodeWithTag(MEDIA_CARD).captureToImage().toPixelMap()
 
-        val dayBackground = averageBrightness(dayPixels, 0.03f, 0.5f)
-        val nightBackground = averageBrightness(nightPixels, 0.03f, 0.5f)
+        val dayBackground = averageBrightness(dayPixels, 0.66f, 0.12f)
+        val nightBackground = averageBrightness(nightPixels, 0.66f, 0.12f)
         assertTrue("day media card should be light, was $dayBackground", dayBackground > 0.65f)
         assertTrue("night media card should be dark, was $nightBackground", nightBackground < 0.30f)
     }

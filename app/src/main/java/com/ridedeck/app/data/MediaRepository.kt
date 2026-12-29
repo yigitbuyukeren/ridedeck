@@ -23,6 +23,8 @@ import android.media.session.PlaybackState
 import androidx.core.app.NotificationManagerCompat
 import com.ridedeck.app.service.CarNotificationListener
 import com.ridedeck.app.util.MUSIC_APPS
+import com.ridedeck.app.util.MusicApp
+import com.ridedeck.app.util.musicSources
 import com.ridedeck.app.util.Prefs
 import com.ridedeck.app.util.isInstalled
 import com.ridedeck.app.util.launchPackage
@@ -56,6 +58,7 @@ data class MediaState(
     val podcastGenre: Boolean = false,
     /** Changes on a new controller or item, including when the same player starts another session. */
     val itemGeneration: Long = 0,
+    val sources: MusicSources = MusicSources(),
 )
 
 class MediaRepository(private val context: Context) {
@@ -82,11 +85,46 @@ class MediaRepository(private val context: Context) {
     }.getOrDefault(emptySet())
 
     /** Apps that count as music players: the well known ones plus anything that declares itself a music app. */
-    private val musicPackages: Set<String> by lazy {
+    private var musicPackages = MUSIC_APPS.map { it.packageName }.toSet()
+    private var installedPlayers: List<MusicApp> = emptyList()
+
+    private fun refreshPlayers() {
         val declared = context.packageManager
             .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC), 0)
             .map { it.activityInfo.packageName }
-        (MUSIC_APPS.map { it.packageName } + declared).toSet()
+        musicPackages = (MUSIC_APPS.map { it.packageName } + declared).toSet()
+        installedPlayers = context.musicSources(musicPackages)
+    }
+
+    private fun idleState(): MediaState {
+        val pending = Prefs.pendingMusicApp(context)
+        val sources = MusicResumePolicy.sources(installedPlayers, pending, Prefs.lastMusicApp(context))
+        if (pending != null && pending != sources.selected?.packageName) Prefs.setPendingMusicApp(context, null)
+        return MediaState(hasAccess = true, sources = sources)
+    }
+
+    /** The single-source shortcut opens the player without sending any playback command. */
+    fun openSource(app: MusicApp): Boolean {
+        if (!hasAccess() || controller != null || app !in installedPlayers) return false
+        cancelPendingResume()
+        return launchPlayer(app.packageName)
+    }
+
+    private fun launchPlayer(pkg: String): Boolean {
+        val launched = runCatching { context.launchPackage(pkg) }.getOrDefault(false)
+        if (!launched) {
+            refreshPlayers()
+            _state.value = idleState()
+        }
+        return launched
+    }
+
+    fun chooseSource(app: MusicApp) {
+        if (!_state.value.hasAccess || controller != null || app !in installedPlayers) return
+        cancelPendingResume()
+        if (context.isInstalled(app.packageName)) Prefs.setPendingMusicApp(context, app.packageName)
+        else refreshPlayers()
+        _state.value = idleState()
     }
 
     private val _state = MutableStateFlow(MediaState())
@@ -141,6 +179,7 @@ class MediaRepository(private val context: Context) {
             _state.value = MediaState(hasAccess = false)
             return
         }
+        refreshPlayers()
         if (!registered) {
             try {
                 sessions.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent)
@@ -180,9 +219,10 @@ class MediaRepository(private val context: Context) {
         val c = controller
         if (c == null) {
             clearArt()
-            _state.value = MediaState(hasAccess = true)
+            _state.value = idleState()
             return
         }
+        if (Prefs.pendingMusicApp(context) != null) Prefs.setPendingMusicApp(context, null)
         if (Prefs.lastMusicApp(context) != c.packageName) Prefs.setLastMusicApp(context, c.packageName)
         val meta = c.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
@@ -340,25 +380,41 @@ class MediaRepository(private val context: Context) {
     }
 
     /**
-     * Nothing is playing and no music app has a session: start the last one. First a plain "play" media
-     * key, which wakes most players where they stopped without opening them; if no session shows up, the
-     * app is launched and asked to play.
+     * A play press can wake the matching player in the background. If it needs a launch,
+     * recheck the motion lock and the source at dispatch time, including after a delayed wake.
      */
-    fun resumeLast() {
+    fun resumeLast(allowLaunch: () -> Boolean = { true }): Boolean {
+        if (controller != null || !hasAccess()) return false
+        val pkg = _state.value.sources.selected?.packageName ?: return false
         commandVersion++
-        val pkg = MusicResumePolicy.select(Prefs.lastMusicApp(context), musicPackages.toList(), context::isInstalled) ?: return
+        cancelPendingResume()
+        val version = commandVersion
+        fun launchSelected(): Boolean {
+            if (controller != null || commandVersion != version || !allowLaunch() ||
+                _state.value.sources.selected?.packageName != pkg || !hasAccess()
+            ) return false
+            if (!launchPlayer(pkg)) return false
+            // A post-launch key could resume a video or a different player. Address this session only.
+            handler.postDelayed({
+                val current = controller
+                if (current?.packageName == pkg && commandVersion == version && !isPlaying) {
+                    dispatch(current, PlaybackState.ACTION_PLAY) { it.play() }
+                }
+            }, LAUNCH_PLAY_DELAY_MS)
+            return true
+        }
+        val systemTarget = if (Build.VERSION.SDK_INT >= 33) {
+            runCatching { sessions.mediaKeyEventSessionPackageName }.getOrNull()
+        } else null
+        if (!MusicResumePolicy.canWake(pkg, systemTarget, Prefs.lastMusicApp(context), Build.VERSION.SDK_INT >= 33)) {
+            return launchSelected()
+        }
         sendPlayKey()
-        handler.postDelayed({
-            if (controller == null) {
-                context.launchPackage(pkg)
-                handler.postDelayed(::sendPlayKey, LAUNCH_PLAY_DELAY_MS)
-            }
-        }, WAKE_WAIT_MS)
+        handler.postDelayed({ launchSelected() }, WAKE_WAIT_MS)
+        return true
     }
 
     fun cancelPendingResume() { handler.removeCallbacksAndMessages(null) }
-
-    fun canResumeLast(): Boolean = MusicResumePolicy.select(Prefs.lastMusicApp(context), musicPackages.toList(), context::isInstalled) != null
 
     private fun sendPlayKey() {
         runCatching {

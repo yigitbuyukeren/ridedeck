@@ -1,0 +1,8 @@
+<resources>
+    <string name="idle_music_last_used">Son kullanılan</string>
+    <string name="idle_music_selected">Seçili uygulama</string>
+    <string name="idle_music_sources">Müzik uygulamaları</string>
+    <string name="idle_music_open">Müzik oynatıcıyı aç</string>
+    <string name="idle_music_unavailable">Seçilen müzik uygulaması açılamadı.</string>
+    <string name="idle_music_launch">Uygulamayı aç</string>
+</resources>

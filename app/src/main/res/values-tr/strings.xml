@@ -44,9 +44,7 @@
     <string name="finish">Bitir</string>
     <string name="media_grant_prompt">Müzik kontrolü için bildirim erişimi ver</string>
     <string name="grant_access">Erişim ver</string>
-    <string name="media_not_playing">Müzik çalmıyor</string>
     <string name="media_access_settings_hint">Sistem ayarları › Bildirim erişimi</string>
-    <string name="media_empty_hint">Son müzik uygulamasını başlatmak için Oynat düğmesine dokun</string>
     <string name="unknown_track">Bilinmeyen parça</string>
     <string name="overlay_channel">Hız şeridi</string>
     <string name="overlay_notification">Hız şeridi açık</string>

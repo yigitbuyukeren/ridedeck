@@ -49,6 +49,14 @@ val MUSIC_APPS = listOf(
 
 private val MUSIC_PACKAGES = MUSIC_APPS.map { it.packageName }
 
+/** Only apps Android can open, from the same music-only allowlist as session discovery. */
+internal fun Context.musicSources(packages: Set<String>): List<MusicApp> =
+    packages.mapNotNull { pkg ->
+        if (!isInstalled(pkg)) return@mapNotNull null
+        val label = appLabel(pkg) ?: MUSIC_APPS.firstOrNull { it.packageName == pkg }?.label ?: return@mapNotNull null
+        MusicApp(label, pkg)
+    }
+
 fun Context.isInstalled(pkg: String): Boolean =
     packageManager.getLaunchIntentForPackage(pkg) != null
 

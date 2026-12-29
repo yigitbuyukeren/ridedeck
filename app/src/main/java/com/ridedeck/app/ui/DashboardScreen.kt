@@ -184,6 +184,13 @@ fun DashboardScreen(vm: DashboardViewModel) {
         if (lockedNow()) Toast.makeText(context, R.string.panel_park_setup, Toast.LENGTH_SHORT).show()
         else action()
     }
+    val resumeMusic: () -> Unit = {
+        val started = vm.media.resumeLast { !vm.gps.value.inputLocked }
+        if (!started && !vm.media.state.value.hasSession) {
+            val reason = if (lockedNow()) R.string.panel_park_setup else R.string.idle_music_unavailable
+            Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+        }
+    }
     val requestMedia: () -> Unit = {
         setupWhileParked {
             runCatching { context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
@@ -384,6 +391,13 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         state = mediaState,
                         media = vm.media,
                         onGrantAccess = requestMedia,
+                        onResumeLast = resumeMusic,
+                        onSelectSource = { source -> setupWhileParked { vm.media.chooseSource(source) } },
+                        onOpenSource = { source -> setupWhileParked {
+                            if (!vm.media.openSource(source)) {
+                                Toast.makeText(context, R.string.idle_music_unavailable, Toast.LENGTH_SHORT).show()
+                            }
+                        } },
                         navUi = navUi,
                         inputLocked = gps.inputLocked,
                         modifier = m,
@@ -471,6 +485,8 @@ fun DashboardScreen(vm: DashboardViewModel) {
                                 media = vm.media,
                                 onGrantAccess = requestMedia,
                                 onOpenNowPlaying = { showNowPlaying = true },
+                                onResumeLast = resumeMusic,
+                                inputLocked = settingsLocked,
                                 modifier = mod,
                             )
                         }

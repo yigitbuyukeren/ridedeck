@@ -105,7 +105,9 @@ Ayrıntılar için başlıklara dokun.
 - RideDeck'i varsayılan telefon uygulaması yaparsan arama ekranı da uygulamanın içinde: sessiz, ses yolu (telefon, hoparlör, Bluetooth), ses seviyesi, görüşme tuş takımı
 - Ses yolu seçimi sistemin bildirdiği kullanılabilir yollarla sınırlıdır ve onaylandığında güncellenir. Görüşme sırasında TTS anonsları kesilir; Bluetooth kulaklık/araç ses bağlantısı koparsa otomatik müzik devamı durdurulur.
 - **Müzik** ekranında kapağın altında ses seviyesi ve ayar düğmeleri, sağda oynatma kontrolleri bulunur. Yüzde, ses değiştirildiğinde kısa süre görünür. Kapak kaydırılarak parça değiştirilebilir. Yönlendirmede uygun bir dönüşe son 500 metre kala oynatma durumu satırı yaklaşan dönüşü gösterir.
-- Oynatıcı podcast türünü bildiriyor ve sarma destekliyorsa 15 saniyelik geri ve ileri düğmeleri görünür. Türü belirtilmeyen kayıtta bu mod park hâlinde elle seçilebilir. Manuel seçim parça veya oturum değişince sıfırlanır. Bildirim erişimi gerekir. Etkin oturum yoksa **Oynat** son müzik uygulamasını başlatmayı dener.
+- Oynatıcı podcast türünü bildiriyor ve sarma destekliyorsa 15 saniyelik geri ve ileri düğmeleri görünür. Türü belirtilmeyen kayıtta bu mod park hâlinde elle seçilebilir. Manuel seçim parça veya oturum değişince sıfırlanır. Bildirim erişimi gerekir.
+- Oturum yokken park hâlindeki ana panelde plak ve oynatıcı adı görünür. Plak veya ad tam ekran müziği açar. Birden çok uyumlu uygulama varsa parkta kaynak seçebilirsin. Seçim müziği başlatmaz. Tek uygulama varsa **Uygulamayı aç** onu oynatma komutu vermeden açar. Android’de yüklü bir oynatıcı bulunamazsa **Oynat** görünmez.
+- **Oynat** seçili kaynağı ya da son kullanılan oynatıcıyı sürdürmeyi dener. Oynatıcının oturumu yoksa devam edebilmesi uygulamaya bağlıdır. Sürüşte başka bir uygulama öne getirilmez. Rota açıkken müzik oturumu yoksa harita genişler. Müzik duraklatılınca kapak ve kontroller kalır.
 - Mesajları sesli okuma (yalnızca RideDeck ekrandayken)
 - Diğer uygulamaların üstünde hız/saat şeridi
 

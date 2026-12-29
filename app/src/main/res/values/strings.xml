@@ -44,9 +44,7 @@
     <string name="finish">End</string>
     <string name="media_grant_prompt">Grant notification access for music control</string>
     <string name="grant_access">Grant access</string>
-    <string name="media_not_playing">Nothing playing</string>
     <string name="media_access_settings_hint">System settings › Notification access</string>
-    <string name="media_empty_hint">Tap Play to start your last music app</string>
     <string name="unknown_track">Unknown track</string>
     <string name="overlay_channel">Speed strip</string>
     <string name="overlay_notification">Speed strip is on</string>

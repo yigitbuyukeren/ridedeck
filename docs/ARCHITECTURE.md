@@ -110,6 +110,8 @@ ViewModel'in ürettiği `gps` akışı üç ayrı bilgi taşır:
 
 `PhoneRepository` Android kişi kimliğini ve hat türünü alır. `PhoneMath` cevapsız aramaları gruplamadan önce ayırır, T9 ve ad aramasını cihazda yapar. `MediaRepository` etkin oturumun sarma yeteneğini ve parça değişimini izler. Ekranda kullanılan ses yüzdesi sistemin medya akışından gelir.
 
+Etkin oturum yokken `MediaRepository` yüklü müzik uygulamalarını Android’in müzik kategorisi ve bilinen paketler üzerinden belirler. Parkta yapılan seçim, son gerçek oynatıcıdan ayrı tutulur. İki değer de yalnızca cihazda saklanan paket adlarıdır. Yeni oturum seçim beklemesini sonlandırır. Duraklatma, oturumu kapatmaz. Android 13 ve üzerinde medya tuşunun hangi uygulamaya gideceği denetlenir. Sürüş kilidi harici oynatıcı açılmadan hemen önce tekrar kontrol edilir.
+
 `service/` katmanı Android kabuğudur:
 
 - `RideTrackingService`: yalnız kullanıcının açıkça başlattığı yolculukta ön plan konum servisi; bildirimden bitirilebilir; önyükleme alıcısı veya kendiliğinden yeniden başlama yoktur.

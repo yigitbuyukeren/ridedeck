@@ -12,6 +12,12 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Müzik oturumu yokken (henüz yayımlanmadı)
+
+- Park hâlinde ana panelde plak ve oynatıcı adı görünür. Plak ve uygulama adı kaynak ekranını açar. Birden çok oynatıcı varsa seçim ile oynatma ayrı işlemlerdir. Tek oynatıcıda doğrudan açma kısayolu vardır. Yönlendirmede oturum yokken harita alanı geniş kalır.
+- Oturum başlayınca kapak ve oynatma kontrolleri görünür. Duraklatma, kaynak seçimine dönmez. Sürüşte seçim kapalıdır ve harici uygulama öne getirilmez.
+- **Doğrulama** · Debug ve release JVM testleri ayrı ayrı 991/991 geçti. API 35 emülatöründe 31 arayüz testi geçti. Büyük yazıda oynat düğmesi 64 dp sınırının hemen altında ölçüldüğü için alt sınır 68 dp’ye çıkarıldı. Tek kaynak görünümü emülatörde, çoklu seçim ve oturum geçişi örnek verilerle kontrol edildi. ARM APK v2 imzası 0.8.0 sertifikasıyla eşleşti. ZIP ve ELF 16 KB hizalama kontrolleri geçti. Harici oynatıcıların gerçek sesle devam davranışı doğrulanmadı.
+
 ## 2026-12-29 — Pano, müzik, telefon ve yolculuklar (henüz yayımlanmadı)
 
 - Parkta **Yer ara** hedef klavyesini açar. Sürüş sırasında arama girişi kapalıdır. Kadrandaki canlı kayıt özeti kaydedilmiş yolculuklarla aynı mesafe ve hareket hesabını kullanır.

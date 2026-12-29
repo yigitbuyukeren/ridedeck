@@ -1,0 +1,8 @@
+<resources>
+    <string name="idle_music_last_used">Last used</string>
+    <string name="idle_music_selected">Selected app</string>
+    <string name="idle_music_sources">Music apps</string>
+    <string name="idle_music_open">Open music player</string>
+    <string name="idle_music_unavailable">The selected music app could not start.</string>
+    <string name="idle_music_launch">Open app</string>
+</resources>

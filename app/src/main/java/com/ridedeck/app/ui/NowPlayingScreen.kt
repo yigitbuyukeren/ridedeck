@@ -92,6 +92,7 @@ import com.ridedeck.app.data.MediaState
 import com.ridedeck.app.data.NavUi
 import com.ridedeck.app.data.canJump
 import com.ridedeck.app.data.positionAtMs
+import com.ridedeck.app.util.MusicApp
 import kotlinx.coroutines.delay
 
 @Composable
@@ -103,6 +104,8 @@ fun NowPlayingScreen(
     onResumeLast: () -> Unit = { media.resumeLast() },
     navUi: NavUi? = null,
     inputLocked: Boolean = false,
+    onSelectSource: (MusicApp) -> Unit = media::chooseSource,
+    onOpenSource: (MusicApp) -> Unit = { media.openSource(it) },
 ) {
     val palette = LocalDeckPalette.current
     val reduce = LocalReduceMotion.current || rememberSystemReduceMotion()
@@ -110,20 +113,18 @@ fun NowPlayingScreen(
         val colors = rememberMusicColors(state)
         val shape = RoundedCornerShape(28.dp)
         Box(modifier.clip(shape).background(colors.background).border(1.dp, palette.border, shape)) {
-            when {
-                !state.hasAccess -> Empty(
+            if (!state.hasAccess) {
+                Empty(
                     text = stringResource(R.string.media_grant_prompt),
                     hint = stringResource(R.string.media_access_settings_hint),
                     button = stringResource(R.string.grant_access),
                     onClick = onGrantAccess,
                 )
-                !state.hasSession -> Empty(
-                    text = stringResource(R.string.media_not_playing),
-                    hint = stringResource(R.string.media_empty_hint),
-                    button = stringResource(R.string.play),
-                    onClick = onResumeLast,
-                )
-                else -> Player(state, media, colors, navUi?.musicTurn(), inputLocked)
+            } else MusicSessionSurface(
+                state, expanded = true, inputLocked = inputLocked, onPlay = onResumeLast,
+                onOpenPlayer = {}, onSelect = onSelectSource, onOpenApp = onOpenSource,
+            ) { current ->
+                Player(current, media, colors, navUi?.musicTurn(), inputLocked)
             }
         }
     }

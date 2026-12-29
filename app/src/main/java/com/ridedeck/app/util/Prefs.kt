@@ -139,6 +139,14 @@ object Prefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("last_music_app", packageName).apply()
     }
 
+    /** A parked choice is not playback history. Consume it when an actual music session takes over. */
+    fun pendingMusicApp(context: Context): String? =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("pending_music_app", null)
+
+    fun setPendingMusicApp(context: Context, packageName: String?) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putString("pending_music_app", packageName) }
+    }
+
     fun parkingSpot(context: Context): String? =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("parking_spot", null)
 
