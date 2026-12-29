@@ -58,6 +58,7 @@ import com.ridedeck.app.data.RoadEvent
 import com.ridedeck.app.data.SavedPlace
 import com.ridedeck.app.data.WeatherMath
 import com.ridedeck.app.data.WeatherSnapshot
+import com.ridedeck.app.data.MapFallback
 
 private const val NAV_CARD_PRESS_SCALE = 0.98f
 
@@ -75,6 +76,7 @@ fun NavCard(
     driving: Boolean = false,
     onEndRoute: (() -> Unit)? = null,
     roadEvent: RoadEvent? = null,
+    mapFallback: MapFallback? = null,
 ) {
     val shape = RoundedCornerShape(28.dp)
     // The card's static map tile follows the dashboard palette; the live mini map gets isDay below.
@@ -84,8 +86,8 @@ fun NavCard(
     val maneuver = nav.route?.maneuvers?.getOrNull(nav.maneuverIndex)
     // Keep the nullable maneuver itself as the smart-cast source; deriving a Boolean separate
     // from the value made the later null check look redundant to the compiler.
-    val activeManeuver = if (nav.navigating) maneuver else null
-    val guiding = activeManeuver != null
+    val activeManeuver = if (nav.turnByTurn) maneuver else null
+    val guiding = activeManeuver != null || nav.approximateGuidance
     // Share the mini-map overlay press so the whole clipped card moves together.
     val press = remember { MutableInteractionSource() }
     Box(
@@ -99,7 +101,7 @@ fun NavCard(
     ) {
         if (guiding) {
             // Live map while guiding: the same route the full map shows, at a glance.
-            MiniMap(nav.route, nav.progressIndex, nav.progressFraction, nav.destination, me, isDay, lowPower)
+            MiniMap(nav.route, nav.progressIndex, nav.progressFraction, nav.destination, me, isDay, lowPower, mapFallback = mapFallback)
             // The map view swallows touches; this clear layer on top passes a tap on to the card.
             Box(
                 Modifier.fillMaxSize()
@@ -132,7 +134,9 @@ fun NavCard(
             }
             Box(Modifier.fillMaxSize().padding(14.dp)) {
             if (weather != null && cardWidth >= 300.dp && !guiding) WeatherChip(weather, Modifier.align(Alignment.TopEnd))
-            if (activeManeuver != null) {
+            if (nav.approximateGuidance) {
+                RouteDestination(nav)
+            } else if (activeManeuver != null) {
                 val now by rememberNowMs()
                 val arrival = remember(nav.remainingS, now, timeFormat) {
                     timeFormat.format(Date(now + nav.remainingS * 1000L))

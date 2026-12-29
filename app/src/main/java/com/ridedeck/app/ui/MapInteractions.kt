@@ -31,7 +31,7 @@ import java.util.Locale
 internal enum class MapPointAction { IGNORE, CONFIRM, ADD_STOP, PREVIEW }
 
 internal fun mapPointAction(ui: NavUi, locked: Boolean, addingStop: Boolean): MapPointAction = when {
-    locked || ui.arrived || ui.rerouting -> MapPointAction.IGNORE
+    locked || ui.arrived || ui.rerouting || ui.approximateGuidance -> MapPointAction.IGNORE
     ui.navigating -> MapPointAction.CONFIRM
     addingStop && ui.route != null -> MapPointAction.ADD_STOP
     else -> MapPointAction.PREVIEW

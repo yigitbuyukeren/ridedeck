@@ -73,6 +73,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
     }
     val gps by vm.gps.collectAsStateWithLifecycle()
     val locationState by vm.locationState.collectAsStateWithLifecycle()
+    val mapFallback by vm.mapFallback.collectAsStateWithLifecycle()
     val battery by vm.battery.state.collectAsStateWithLifecycle()
     val mediaState by vm.media.state.collectAsStateWithLifecycle()
     val voiceFacts by vm.voiceFacts.collectAsStateWithLifecycle()
@@ -142,7 +143,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
     // Settings no longer open by themselves; first launch shows the short permission page instead.
     var showSettings by remember { mutableStateOf(false) }
     var readinessUi by remember { mutableStateOf(ReadinessUiState()) }
-    var showPermIntro by rememberSaveable { mutableStateOf(!locationGranted(context)) }
+    var showPermIntro by rememberSaveable { mutableStateOf(!context.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) }
     LaunchedEffect(dialRequest) {
         if (dialRequest != null) { showPhone = true; showMap = false; showNowPlaying = false; showSettings = false; showTrips = false }
     }
@@ -387,6 +388,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         onContinueNavigation = continueNavigation,
                         nav = vm.nav,
                         locationState = vm.locationState,
+                        mapFallback = mapFallback,
                         speedKmh = gps.speedKmh,
                         inputLocked = gps.inputLocked,
                         speedShown = gps.displayKmh,
@@ -412,7 +414,8 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 } else Column(modifier = m) {
                     val speedCard: @Composable (Modifier) -> Unit = { mod ->
                         SpeedCard(
-                            gps, speedLimit, locationGranted = locationGranted(context),
+                            gps, speedLimit, locationGranted = locationGranted(context) || coarseLocationOnly,
+                            mapFallback = mapFallback,
                             onGrantLocation = requestLocation, maxKmh = cfg.gaugeMaxKmh,
                             speedProvider = vm::displaySpeedKmh, lowPower = lowPower,
                             onSos = if (sosButton) ({ vm.sos.trigger(SosReason.MANUAL) }) else null,
@@ -424,7 +427,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                     val navCard: @Composable (Modifier) -> Unit = { mod ->
                         NavCard(
                             navUi, places, weather.takeIf { weatherOn },
-                            me = locationState, isDay = isDay, lowPower = lowPower,
+                            me = locationState, isDay = isDay, lowPower = lowPower, mapFallback = mapFallback,
                             onOpenMap = { showMap = true },
                             onGoTo = { place -> setupWhileParked {
                                 if (!vm.nav.ui.value.navigating) vm.nav.selectPlace(place)

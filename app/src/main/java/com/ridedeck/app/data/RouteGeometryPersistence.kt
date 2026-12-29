@@ -30,7 +30,7 @@ object RouteGeometryPersistence {
         val route = ui.route ?: return RouteGeometryDecision.None
         // The current TECH-004 restore previews the post-fuel final leg; never persist pump-leg geometry here.
         if (ui.finalDestination != null) return RouteGeometryDecision.Clear
-        if (!ui.navigating) return RouteGeometryDecision.None
+        if (!ui.turnByTurn) return RouteGeometryDecision.None
 
         val stopsAhead = ui.stops.drop(ui.stopsPassed)
         if (ui.stopsPassed > 0) {

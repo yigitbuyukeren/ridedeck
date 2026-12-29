@@ -92,7 +92,7 @@ ViewModel'in ürettiği `gps` akışı üç ayrı bilgi taşır:
 
 | Grup | Dosyalar | Not |
 |---|---|---|
-| Konum ve hız | `RideTracking.kt` (`LocationArbiter`), `LocationRepository.kt`, `SpeedFilter.kt`, `PositionSmoother.kt`, `Motion.kt` | Ham `LocationManager`; ekran/servis/overlay aynı GPS akışını paylaşır |
+| Konum ve hız | `RideTracking.kt` (`LocationArbiter`), `LocationRepository.kt`, `MapFallback.kt`, `SpeedFilter.kt`, `PositionSmoother.kt`, `Motion.kt` | Ham `LocationManager`; ekran/servis/overlay aynı GPS akışını paylaşır |
 | Navigasyon | `NavigationController.kt`, `NavigationRideLifecycle.kt`, `RouteSnap.kt`, `Geo.kt`, `GuidanceMath.kt` | Arama, rota, eşleme, anons ve yeniden rota |
 | Ağ servisleri | `Http.kt`, `ProviderThrottle.kt`, `RouteRepository.kt`, `Fuel.kt`, `Weather.kt`, `SpeedLimit.kt` | `ProviderHttp` sınırı; iptal ve sağlayıcı bazlı eşzamanlılık/aralık |
 | Güvenlik | `RideSafety.kt`, `Sos.kt`, `SosAndroid.kt`, `RideReadiness.kt`, `MessagePrivacy.kt` | Kaza algılama, SMS ve bildirim gizliliği |
@@ -119,6 +119,10 @@ ViewModel'in ürettiği `gps` akışı üç ayrı bilgi taşır:
 ## 4. Veri akışı
 
 ```text
+LocationManager (ağ, Android 12+ birleşik konum, yakın zamandaki son konum)
+  └─► LocationRepository.mapFallback (yalnız ekran açıkken ve güncel GPS yokken)
+        ├─► MapScreen / MiniMap (nokta ve doğruluk halkası)
+        └─► NavigationController (arama, önizleme, doğrulama öncesi rota)
 LocationManager (GPS_PROVIDER, ~1 Hz)
   └─► LocationRepository.state  (ham LocationState)
         └─► LocationArbiter (ekran / açık yolculuk servisi / overlay referans sayımı)
@@ -136,9 +140,11 @@ ProviderHttp: genel HTTP çağrılarında iptal + sağlayıcı bazlı eşzamanl�
 
 **Gösterim hızı ile karar hızı ayrıdır.** `SpeedFilter` yalnız kadran, hız şeridi ve "kaçla gidiyorum" içindir; kaza algılama, yolculuk kaydı ve hız limiti uyarısı ham `speedKmh` değerini kullanır. Filtre güvenlik kararını geciktirmez.
 
-**Sinyal kaybında sahte sıfır yoktur.** Hareket halindeyken fix gelmezse `displayKmh` `null` olur; arayüz `--` ve "GPS sinyali kayıp" gösterir. Duruşta kısa bir tutma süresi vardır; bu, gerçek duruş ile veri kaybını karıştırmamak içindir.
+**Sinyal kaybında sahte sıfır yoktur.** Hareket halindeyken fix gelmezse `displayKmh` `null` olur. Arayüz hızı `--` gösterir. Konum kartı mevcut ölçüme göre güncellenir. Duruşta kısa bir tutma süresi vardır; bu, gerçek duruş ile veri kaybını karıştırmamak içindir.
 
 **Navigasyon.** Arama yalnız "Ara"ya basınca çalışır. `NavigationController` Nominatim sonucunu seçilen yere çevirir, Valhalla'dan rota ister, her fix'i rota üzerinde eşler ve anonsları planlar. Her istek bir `generation` taşır; eski veya iptal edilmiş cevap yok sayılır. `RideNavigation` bu oturumu süreçte tutar; ekran kapansa da başlatılmış rehberlik ve ses devam eder.
+
+**Uydu sinyalinden önce.** Ekran görünürken `MapFallbackTracker` sistemin döndürdüğü konumları ölçüm zamanına göre seçer. Android 12 ve sonrasında yalnız yaklaşık izin varsa sistemin bulanıklaştırdığı GPS konumu da kullanılabilir. Doğruluk yarıçapı en fazla 3 km'dir. Son konum 2 dakika, Android'in seyrek güncellediği yaklaşık izinli ölçüm 10 dakika sonra elenir. Nokta hız, yön, SOS, park yeri veya yolculuk kaydına aktarılmaz. Kullanıcı bir hedef seçtiğinde yaklaşık konumla da rota açılır. `NavUi.approximateGuidance` sırasında servis başlatılmaz. İlk güncel GPS ölçümü rotayla uyuşmazsa yol yeniden hesaplanır ve güncel konum tekrar denetlenir. Başlangıç doğrulanınca `NavUi.turnByTurn` etkinleşir. Diskten geri yüklenen rotaların mevcut kontrolleri korunur.
 
 **Başlatma ve hedef değişikliği.** İzin isteme ekranın sorumluluğundadır. Rota için `NavigationController.startNavigation` başlangıç kontrolleri geçince `beforeStart` üzerinden takibi ister. Elle başlatılan GPS takibi bağımsızdır. Yönlendirme sırasında onaylanan yeni hedef, rota hesaplanıp güncel konumla doğrulanınca tek durum güncellemesiyle devreye girer.
 

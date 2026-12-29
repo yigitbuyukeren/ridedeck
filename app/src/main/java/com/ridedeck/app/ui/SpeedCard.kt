@@ -17,6 +17,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.ridedeck.app.data.GaugeScale
 import com.ridedeck.app.data.SpeedSmoother
+import com.ridedeck.app.data.MapFallback
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -113,6 +114,7 @@ fun SpeedCard(
     recording: Boolean = false,
     recordTrips: Boolean = true,
     permissionLabel: String? = null,
+    mapFallback: MapFallback? = null,
     onClick: () -> Unit = {},
 ) {
     // Poll the provider even at rest so a stale fix disappears as soon as its hold expires.
@@ -164,7 +166,15 @@ fun SpeedCard(
             .clickable(onClickLabel = tripsAction, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val needsPill = !gps.hasFix && !locationGranted
+        val needsPill = !gps.hasFix && !locationGranted && mapFallback == null
+        val locationLabel = when {
+            gps.hasFix -> R.string.location_ready
+            mapFallback?.cached == true -> R.string.location_recent
+            mapFallback != null -> R.string.location_ready
+            needsPill -> R.string.speed_location_needed
+            hadSpeed -> R.string.gps_lost
+            else -> R.string.gps_waiting
+        }
         val short = maxHeight < 290.dp
         val compact = short || maxWidth < 250.dp
         val controls = onSos != null || limit != null || needsPill && !gps.inputLocked || tracking || recording || compact
@@ -178,9 +188,8 @@ fun SpeedCard(
                 if (!unknown) {
                     GpsInfo(gps, showDebug, { if (!gps.inputLocked) showDebug = !showDebug })
                 } else {
-                    Text(stringResource(if (needsPill) R.string.speed_location_needed
-                        else if (hadSpeed) R.string.gps_lost else R.string.gps_waiting),
-                        color = warningColor(palette), fontSize = cappedSp(14f), maxLines = 2,
+                    Text(stringResource(locationLabel),
+                        color = if (locationLabel == R.string.location_ready) palette.muted else warningColor(palette), fontSize = cappedSp(14f), maxLines = 2,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
                 if (!controls && !showDebug) Text(tripsHint,
@@ -281,7 +290,7 @@ fun SpeedCard(
                             onGrantLocation, Modifier.weight(1f, fill = false), minHeight = 64.dp, fontSize = cappedSp(18f),
                             horizontalPadding = 20.dp)
                     } else {
-                        Text(if (short && unknown) stringResource(if (hadSpeed) R.string.gps_lost else R.string.gps_waiting)
+                        Text(if (short && unknown) stringResource(locationLabel)
                             else tripsHint,
                             fontSize = cappedSp(if (compact) 13f else 15f), lineHeight = cappedSp(18f),
                             color = if (recording || tracking) successColor(palette) else palette.textSecondary,

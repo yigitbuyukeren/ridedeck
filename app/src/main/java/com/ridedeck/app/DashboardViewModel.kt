@@ -135,6 +135,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val locationState: StateFlow<LocationState> = location.state
+    val mapFallback = location.mapFallback
 
     private val profileNow: VehicleProfile get() = VehicleProfile.AUTO
 
@@ -244,7 +245,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     val dialRequest = MutableStateFlow<String?>(null)
 
     val speedLimitEnabled = MutableStateFlow(Prefs.speedLimit(app))
-    private val guiding: Flow<Boolean> = nav.ui.map { ui: NavUi -> ui.navigating }.distinctUntilChanged()
+    private val guiding: Flow<Boolean> = nav.ui.map { ui: NavUi -> ui.turnByTurn }.distinctUntilChanged()
     private val limitActive: StateFlow<Boolean> =
         combine(speedLimitEnabled, guiding) { on: Boolean, navigating: Boolean -> on && navigating }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)

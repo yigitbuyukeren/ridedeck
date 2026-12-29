@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ridedeck.app.R
 import com.ridedeck.app.data.LocationState
+import com.ridedeck.app.data.MapFallback
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import org.maplibre.android.MapLibre
@@ -69,6 +70,7 @@ fun MiniMap(
     isDay: Boolean,
     lowPower: Boolean,
     modifier: Modifier = Modifier,
+    mapFallback: MapFallback? = null,
 ) {
     val context = LocalContext.current
     val mapView = remember {
@@ -105,8 +107,12 @@ fun MiniMap(
         else destSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
     }
 
+    LaunchedEffect(styleReady, mapFallback) {
+        if (styleReady && mapFallback != null) map?.moveCamera(mapFallback.camera())
+    }
     SmoothFollow(
         map, mapView, styleReady, me,
+        mapFallback = mapFallback,
         follow = true,
         zoom = 15.5,
         tilt = 38.0,

@@ -80,6 +80,7 @@ class RideNavigation(
         knownPlaces = { tracking.places.value.map { it.place } + history.places.value },
         onPlaceChosen = history::choose,
         beforeStart = { tracking.requestStart(screens.isNotEmpty()) },
+        mapFallback = { tracking.location.mapFallback.value },
         miles = { Units.miles },
         locale = { Locale.forLanguageTag(guidanceLanguageTag) },
         inCall = { call.state.value.phase != CallPhase.IDLE },

@@ -1,5 +1,8 @@
 package com.ridedeck.app
 
+import com.ridedeck.app.data.ActiveTripSnapshot
+import com.ridedeck.app.data.RouteGeometryDecision
+import com.ridedeck.app.data.RouteGeometryPersistence
 import com.ridedeck.app.data.CachedRoutePreview
 import com.ridedeck.app.data.FuelFinder
 import com.ridedeck.app.data.StopKind
@@ -8,6 +11,7 @@ import com.ridedeck.app.data.FuelStation
 import com.ridedeck.app.data.GeoPoint
 import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.LocationState
+import com.ridedeck.app.data.MapFallback
 import com.ridedeck.app.data.Maneuver
 import com.ridedeck.app.data.NavigationController
 import com.ridedeck.app.data.NavigationTermination
@@ -80,8 +84,10 @@ private class FakeRouting(private val routes: ArrayDeque<Route>) : Routing {
     var searchResults: List<Place> = emptyList()
     var searchHandler: (suspend (String) -> Result<List<Place>>)? = null
     val searches = mutableListOf<String>()
+    var searchNear: GeoPoint? = null
     override suspend fun search(query: String, near: GeoPoint?): Result<List<Place>> {
         searches += query
+        searchNear = near
         searchHandler?.let { return it(query) }
         return Result.success(searchResults)
     }
@@ -188,6 +194,211 @@ class NavigationControllerTest {
         assertNotNull(nav.ui.value.route)
         assertEquals(start to dest.point, routing.requests.single())
         assertFalse(nav.ui.value.navigating)
+    }
+
+    private fun withMapFallback(
+        fallback: () -> MapFallback? = { MapFallback(start, 300, cached = false) },
+        beforeStart: () -> Boolean = { true },
+    ) {
+        location.value = LocationState(locationPermissionGranted = false, gpsProviderEnabled = false)
+        nav = NavigationController(text, scope, location, speaker, routing, fuel, nowMs = { clock },
+            mapFallback = fallback, beforeStart = beforeStart)
+    }
+
+    @Test fun approximateOriginSupportsSearchMapPointStopsAndOptionsButLiveFixWins() {
+        withMapFallback()
+        val near = Place("Nearby", "", GeoPoint(41.001, 29.0))
+        routing.searchResults = listOf(dest, near)
+        nav.onQueryChange("cafe")
+        nav.search()
+        assertEquals(start, routing.searchNear)
+        assertEquals(listOf(near, dest), nav.ui.value.results)
+        nav.findFuel()
+        assertEquals(1, fuel.nearCalls)
+        nav.selectPoint(dest.point)
+        assertEquals(start to dest.point, routing.requests.single())
+        assertTrue(nav.ui.value.approximatePreview)
+        nav.addStop(near)
+        nav.setOptions(RouteOptions(avoidTolls = true))
+        assertEquals(listOf(start, near.point, dest.point), routing.vias.last())
+        assertTrue(nav.ui.value.approximatePreview)
+        val precise = GeoPoint(41.0002, 29.0)
+        location.value = fixAt(precise)
+        assertTrue(nav.ui.value.approximatePreview)
+        assertFalse(nav.ui.value.navigating)
+        nav.removeStop(0)
+        assertEquals(precise to dest.point, routing.requests.last())
+        assertFalse(nav.ui.value.approximatePreview)
+    }
+
+    @Test fun approximateStartOpensNavigationButWaitsForLiveGpsBeforeSpeakingOrStartingTheRide() {
+        var starts = 0
+        withMapFallback { starts++; true }
+        nav.selectPlace(dest)
+        nav.startNavigation()
+        assertTrue(nav.ui.value.navigating)
+        assertTrue(nav.ui.value.approximateGuidance)
+        assertEquals(2000, nav.ui.value.remainingM)
+        nav.startNavigation()
+        location.value = fixAt(dest.point).copy(locationPermissionGranted = false)
+        location.value = fixAt(dest.point).copy(gpsProviderEnabled = false)
+        location.value = fixAt(dest.point).copy(fixAtMs = 0L)
+        nav.checkArrivalWithoutFix(clock + 60_000)
+        assertFalse(nav.ui.value.arrived)
+        assertEquals(0, nav.ui.value.progressIndex)
+        assertEquals(1, routing.requests.size)
+        assertTrue(speaker.said.isEmpty())
+        assertEquals(0, starts)
+        drive(0)
+        assertTrue(nav.ui.value.navigating)
+        assertFalse(nav.ui.value.approximateGuidance)
+        assertFalse(nav.ui.value.approximatePreview)
+        assertEquals("Head north", speaker.said.single())
+        assertTrue(nav.ui.value.distToNextM > 0)
+        location.value = fixAt(GeoPoint(start.lat + 3.5 * STEP, start.lon))
+        assertEquals(3, nav.ui.value.progressIndex)
+        assertEquals(1, starts)
+    }
+
+    @Test fun precisePositionArrivingDuringPreviewReplansOnFirstStartTap() {
+        var starts = 0
+        withMapFallback { starts++; true }
+        nav.selectPlace(dest)
+        val precise = GeoPoint(41.0, 29.01)
+        location.value = fixAt(precise)
+        nav.startNavigation()
+        assertEquals(2, routing.requests.size)
+        assertEquals(precise to dest.point, routing.requests.last())
+        assertEquals(1, starts)
+        assertTrue(nav.ui.value.turnByTurn)
+        assertFalse(nav.ui.value.canRefreshPreview)
+    }
+
+    @Test fun approximateRouteIsNeverStoredAsAnActiveRide() {
+        withMapFallback()
+        nav.selectPlace(dest)
+        nav.startNavigation()
+        val state = nav.ui.value
+        assertTrue(state.navigating)
+        assertFalse(ActiveTripSnapshot.from(state, nav.options.value).guiding)
+        assertEquals(RouteGeometryDecision.None, RouteGeometryPersistence.decide(state, nav.options.value))
+    }
+
+    @Test fun firstDistantFixReplansWithStopsAndChecksTheCurrentPositionAgainBeforeHandoff() {
+        var starts = 0
+        withMapFallback { starts++; true }
+        nav.selectPlace(dest)
+        val stop = Place("Stop", "", GeoPoint(41.01, 29.0))
+        nav.addStop(stop)
+        nav.startNavigation()
+        val first = GeoPoint(41.0, 29.03)
+        val second = GeoPoint(41.0, 29.05)
+        val reply = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> reply.await() }
+        location.value = fixAt(first)
+        assertTrue(nav.ui.value.rerouting)
+        assertEquals(listOf(first, stop.point, dest.point), routing.vias.last())
+        location.value = fixAt(second)
+        reply.complete(Result.success(straightRoute(first)))
+        assertTrue(nav.ui.value.approximateGuidance)
+        assertFalse(nav.ui.value.rerouting)
+        assertEquals(0, starts)
+        assertTrue(speaker.said.isEmpty())
+        routing.routeHandler = null
+        clock += NavigationController.REROUTE_RETRY_MS
+        location.value = fixAt(second)
+        assertFalse(nav.ui.value.approximateGuidance)
+        assertEquals(1, starts)
+        assertEquals(second, nav.ui.value.route!!.shape.first())
+        assertEquals(listOf(stop), nav.ui.value.stops)
+        assertEquals("Head north", speaker.said.last())
+    }
+
+    @Test fun cancellingPendingNavigationPreventsADelayedRerouteFromStartingTheRide() {
+        var starts = 0
+        withMapFallback { starts++; true }
+        nav.selectPlace(dest)
+        nav.startNavigation()
+        val reply = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> withContext(NonCancellable) { reply.await() } }
+        val moved = GeoPoint(41.0, 29.01)
+        location.value = fixAt(moved)
+        assertTrue(nav.ui.value.rerouting)
+        nav.stopNavigation()
+        reply.complete(Result.success(straightRoute(moved)))
+        drive(0)
+        assertNull(nav.ui.value.route)
+        assertFalse(nav.ui.value.navigating)
+        assertEquals(0, starts)
+        assertTrue(speaker.said.isEmpty())
+    }
+
+    @Test fun failedServiceStartReturnsToPreviewAndDoesNotRetryOnEveryFix() {
+        var starts = 0
+        withMapFallback { starts++; false }
+        nav.selectPlace(dest)
+        nav.startNavigation()
+        drive(0)
+        drive(1)
+        assertEquals(1, starts)
+        assertFalse(nav.ui.value.navigating)
+        assertFalse(nav.ui.value.approximateGuidance)
+        assertEquals("t${R.string.ride_start_error}", nav.ui.value.error)
+        assertNotNull(nav.ui.value.route)
+        assertTrue(speaker.said.isEmpty())
+    }
+
+    @Test fun expiredFallbackAndStaleRouteCannotStartUntilExplicitRefresh() {
+        var fallback: MapFallback? = MapFallback(start, 200, cached = true)
+        withMapFallback(fallback = { fallback })
+        nav.selectPlace(dest)
+        fallback = null
+        nav.startNavigation()
+        assertFalse(nav.ui.value.navigating)
+        assertEquals("t${R.string.gps_waiting}", nav.ui.value.error)
+        fallback = MapFallback(start, 100, cached = false)
+        clock += NavigationController.ROUTE_STALE_MS + 1
+        nav.startNavigation()
+        assertFalse(nav.ui.value.navigating)
+        assertTrue(nav.ui.value.canRefreshPreview)
+        assertTrue(nav.refreshPreview())
+        assertTrue(nav.ui.value.approximatePreview)
+        nav.startNavigation()
+        assertTrue(nav.ui.value.approximateGuidance)
+    }
+
+    @Test fun fallbackCannotRestoreATripOrStartCachedOrRestoredGeometry() {
+        withMapFallback()
+        nav.restoreTrip(dest, null)
+        assertTrue(routing.requests.isEmpty())
+        assertTrue(nav.restoreCachedPreview(CachedRoutePreview(dest, emptyList(), RouteOptions(), straightRoute())))
+        assertFalse(nav.refreshCachedPreview())
+        nav.startNavigation()
+        assertTrue(nav.ui.value.cachedPreviewStartBlocked)
+        assertFalse(nav.ui.value.navigating)
+        drive(0)
+        nav.restoreTrip(dest, null)
+        assertNotNull(nav.ui.value.route)
+        clock += 6_000
+        nav.startNavigation()
+        assertFalse(nav.ui.value.navigating)
+    }
+
+    @Test fun fallbackCannotMoveAnActiveRideOrReplanItsStopsWhenGpsGoesStale() {
+        withMapFallback()
+        drive(0)
+        startGuidance()
+        clock += 6_000
+        val stop = Place("Stop", "", GeoPoint(41.004, 29.0))
+        nav.addStop(stop)
+        nav.detourVia(stop)
+        nav.replaceDestination(stop)
+        nav.findFuel()
+        assertEquals(1, routing.requests.size)
+        assertEquals(0, fuel.alongCalls)
+        assertEquals(dest, nav.ui.value.destination)
+        assertTrue(nav.ui.value.navigating)
+        assertFalse(nav.ui.value.approximateGuidance)
     }
 
     @Test

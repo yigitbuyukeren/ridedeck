@@ -16,7 +16,7 @@ class NavigationRideLifecycle(
             var previousEnd = NavigationTermination.NONE
             nav.ui.collect { state ->
                 // A planned stop is still part of the guided ride, including a retryable continuation.
-                val guiding = state.navigating || (state.finalDestination != null && state.termination == NavigationTermination.ARRIVED)
+                val guiding = state.turnByTurn || (state.finalDestination != null && state.termination == NavigationTermination.ARRIVED)
                 // The terminal state clears `navigating`, so remember whether the previous state was guiding:
                 // cancelling a mere route preview must not stop a ride the driver started manually from Trips.
                 val wasGuiding = previousGuidance == true

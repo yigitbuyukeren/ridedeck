@@ -12,6 +12,13 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Kapalı alanda konum ve rota başlangıcı (henüz yayımlanmadı)
+
+- **İlk açılış** · Harita güncel uydu ölçümü gelmeden ağdan, sistemin birleşik konumundan veya yakın zamandaki son konumdan açılabilir. Mavi nokta ve halka tahmini konumu gösterir. Konum bulunduğunda hız ölçülemiyorsa kadranda `--` kalır.
+- **Başlat** · Kullanıcının seçtiği hedef için rota, yaklaşık konum izniyle de açılır. Hassas konum doğrulanınca gerekirse rota yenilenir. Tekrar **Başlat** gerekmez. Yaklaşık konum tek başına sesli dönüş, sürüş kaydı, otomatik varış veya SOS verisi üretmez.
+- **API 35** · İlk denemede Android'in yaklaşıklaştırdığı GPS noktası atlandığı için kart yeniden izin istiyordu. Düzeltmeden sonra sadece yaklaşık izinle 94. Cadde rotası açıldı. Tam konum izni geri verilince ilk dönüş otomatik geldi ve başlangıç konumunun değişmesiyle 3,1 km'lik rota 1,9 km olarak yenilendi. Yolculuk geçmişi değişmedi.
+- **Kontroller** · 964/964 debug JVM testi ve ilgili 14 Android testi geçti. Sürekli kare çizen ekranın boşta kalmasını bekleyen ilk arayüz testi zaman aşımına uğradı. Test saati elle ilerletilince konumdan yön okuna geçiş ve hız kartı kontrolleri geçti. Debug APK derlendi. Lint 0 hata, 91 uyarı, 3 ipucu. Fiziksel telefonda iç mekân ve sürüş doğrulaması açık.
+
 ## 2026-12-29 — Hız göstergesi ve kavşak takibi (henüz yayımlanmadı)
 
 - **Hız** · Kadran ve harita normal hız artışlarını GPS ölçümleri arasına yayar. Frenlemede gösterge beklemez. Limit uyarısı, kaza algılama ve yolculuk kaydı için kullanılan hız değişmedi. API 35 emülatöründe 0–60 km/sa hızlanma kaydında tüm tam sayılar sırayla göründü. Önceki kayıtta gösterge 39'dan 41'e atlıyordu.

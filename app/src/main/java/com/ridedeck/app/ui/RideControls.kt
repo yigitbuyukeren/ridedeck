@@ -44,13 +44,17 @@ internal fun rememberRideStart(
             notification.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else start()
     }
+    // Map guidance can start in the foreground with a coarse fix. Manual recording still needs fine access.
+    fun canStart() = context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+        (!startTracking && tracking.location.mapFallback.value != null &&
+            context.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION))
     val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) notifyThenStart()
+        if (canStart()) notifyThenStart()
         else if (startTracking) start() // Report denied permission through the manual ride's prerequisite check.
     }
     return launch@{
         if (locked.value()) return@launch
-        if (!context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+        if (!canStart()) {
             // On Android 12+ fine and coarse must be requested together.
             location.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
         } else notifyThenStart()

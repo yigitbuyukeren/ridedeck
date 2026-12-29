@@ -14,6 +14,7 @@ import com.ridedeck.app.data.RoadEvent
 import com.ridedeck.app.data.SpeedLimitMath
 import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.CameraPlan
+import com.ridedeck.app.data.MapFallback
 import com.ridedeck.app.data.DebugSim
 import com.ridedeck.app.data.DetourContext
 import com.ridedeck.app.data.DetourQuoteUi
@@ -294,6 +295,7 @@ fun MapScreen(
     onCloseDetour: () -> Unit = {},
     onUndoClearRecents: (List<Place>) -> Unit = {},
     onGrantLocation: () -> Unit = {},
+    mapFallback: MapFallback? = null,
 ) {
     val ui by nav.ui.collectAsStateWithLifecycle()
     val fuel by nav.fuel.collectAsStateWithLifecycle()
@@ -309,7 +311,11 @@ fun MapScreen(
             onCloseDetour()
         }
     }
-    val herePoint = me.takeIf { it.hasFreshFix(System.currentTimeMillis()) }?.let { GeoPoint(it.lat, it.lon) }
+    val livePoint = me.takeIf { it.hasFreshFix(System.currentTimeMillis(), SystemClock.elapsedRealtime()) }
+        ?.let { GeoPoint(it.lat, it.lon) }
+    val fallback = mapFallback.takeIf { livePoint == null }
+    val herePoint = livePoint ?: fallback?.point
+    val followingRoute = ui.turnByTurn
     val context = LocalContext.current
     // The full map follows the phone's own refresh rate; only the hot-phone mode slows it down.
     val display = LocalView.current.display
@@ -324,6 +330,7 @@ fun MapScreen(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
     var centeredOnce by remember { mutableStateOf(false) }
+    var centeredOnFallback by remember { mutableStateOf(false) }
     var saving by remember(locked) { mutableStateOf<Place?>(null) }
     var typing by remember(locked) { mutableStateOf(false) }
     var addingStop by remember(locked, ui.navigating, ui.destination?.point) { mutableStateOf(false) }
@@ -352,7 +359,7 @@ fun MapScreen(
 
     var showLocationHelp by remember(sosActive) { mutableStateOf(false) }
     fun LocationState.currentIssue() = mapLocationIssue(System.currentTimeMillis(), SystemClock.elapsedRealtime())
-    val locationIssue = if (showLocationHelp) me.currentIssue() else null
+    val locationIssue = if (showLocationHelp && (fallback == null || ui.navigating)) me.currentIssue() else null
     LaunchedEffect(locationIssue, showLocationHelp) {
         if (locationIssue == null) showLocationHelp = false
     }
@@ -362,7 +369,7 @@ fun MapScreen(
         if (!showLocationHelp) action(latest)
     }
     val findFuel: () -> Unit = {
-        withCurrentFix { nav.findFuel() }
+        if (fallback != null && (!ui.navigating || ui.approximateGuidance)) nav.findFuel() else withCurrentFix { nav.findFuel() }
         if (showLocationHelp && fuel.visible) nav.closeFuel()
     }
     // Ending an active ride is destructive and must not be one stray tap at speed.
@@ -403,39 +410,44 @@ fun MapScreen(
     }
     SmoothFollow(
         map, mapView, styleReady, me,
-        follow = ui.navigating && !overview,
+        mapFallback = fallback,
+        follow = followingRoute && !overview,
         zoom = camZoom,
         tilt = camTilt,
         padTopFraction = 0.28,
         maxFps = if (lowPower) LOW_POWER_FPS else fullFps,
         padLeftPx = padLeftPx,
         padRightPx = padRightPx,
-        route = ui.route.takeIf { ui.navigating },
+        route = ui.route.takeIf { followingRoute },
         progressIndex = ui.progressIndex,
         progressFraction = ui.progressFraction,
     )
 
-    LaunchedEffect(styleReady, me.fixAtMs, ui.navigating) {
+    // A preview owns its framing. Once the user pans, new positions move the dot without taking back the camera.
+    LaunchedEffect(styleReady, me.fixAtMs, fallback, ui.navigating, ui.route, overview, padLeftPx, padRightPx) {
         val m = map ?: return@LaunchedEffect
-        if (!styleReady || me.fixAtMs == 0L) return@LaunchedEffect
-        val target = LatLng(me.lat, me.lon)
-        when {
-            ui.navigating -> {}
-            !centeredOnce -> {
-                centeredOnce = true
-                m.moveCamera(CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.Builder().target(target).zoom(15.0).tilt(0.0).bearing(0.0)
-                        .padding(padLeftPx, 0.0, padRightPx, 0.0).build()
-                ))
-            }
+        if (!styleReady || overview || (ui.route != null && !ui.navigating)) return@LaunchedEffect
+        if (fallback != null && (!centeredOnce || centeredOnFallback || ui.navigating)) {
+            val camera = fallback.camera(padLeftPx, padRightPx)
+            if (centeredOnce) m.easeCamera(camera, 500) else m.moveCamera(camera)
+            centeredOnce = true
+            centeredOnFallback = true
+        } else if (livePoint != null && !ui.navigating && (!centeredOnce || centeredOnFallback)) {
+            val camera = CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder().target(LatLng(livePoint.lat, livePoint.lon)).zoom(15.0).tilt(0.0).bearing(0.0)
+                    .padding(padLeftPx, 0.0, padRightPx, 0.0).build()
+            )
+            if (centeredOnce) m.easeCamera(camera, 500) else m.moveCamera(camera)
+            centeredOnce = true
+            centeredOnFallback = false
         }
     }
 
     // Refresh the matched position even on a long straight segment. Only the nearby blue line moves.
     val turnZoom = (camZoom * 4).roundToInt() / 4.0
-    LaunchedEffect(styleReady, ui.route, ui.progressIndex, ui.progressFraction, ui.navigating, ui.maneuverIndex, overview, turnZoom) {
+    LaunchedEffect(styleReady, ui.route, ui.progressIndex, ui.progressFraction, followingRoute, ui.maneuverIndex, overview, turnZoom) {
         val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
-        val follow = ui.navigating && !overview
+        val follow = followingRoute && !overview
         showRoute(style, ui.route, ui.progressIndex, ui.progressFraction, ui.maneuverIndex.takeIf { follow }, turnZoom, follow)
     }
 
@@ -451,7 +463,7 @@ fun MapScreen(
         val route = ui.route
         if (!ui.navigating || m == null || route == null) { overview = false; return@LaunchedEffect }
         val bounds = LatLngBounds.Builder().apply {
-            include(LatLng(me.lat, me.lon))
+            herePoint?.let { include(LatLng(it.lat, it.lon)) }
             route.shape.drop(ui.progressIndex).forEach { include(LatLng(it.lat, it.lon)) }
         }.build()
         m.animateCamera(routeFraming(bounds, with(density) { mapWidthPx.toDp() }, density), 700)
@@ -484,7 +496,7 @@ fun MapScreen(
     // Leaving navigation: flatten the camera back to a north-up overview.
     LaunchedEffect(ui.navigating) {
         val m = map ?: return@LaunchedEffect
-        if (!ui.navigating && me.fixAtMs > 0 && centeredOnce) {
+        if (!ui.navigating && livePoint != null && centeredOnce) {
             val camera = CameraPosition.Builder()
                 .target(LatLng(me.lat, me.lon)).zoom(15.0).tilt(0.0).bearing(0.0)
                 .padding(padLeftPx, 0.0, padRightPx, 0.0).build()
@@ -511,6 +523,12 @@ fun MapScreen(
                     mv.getMapAsync { m ->
                         map = m
                         m.uiSettings.isRotateGesturesEnabled = true
+                        m.addOnCameraMoveStartedListener { reason ->
+                            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                                centeredOnFallback = false
+                                centeredOnce = true
+                            }
+                        }
                         // RideDeck's own close button occupies this corner; MapLibre's compass
                         // otherwise peeks out from behind it while the camera is tilted.
                         m.uiSettings.isCompassEnabled = false
@@ -567,7 +585,8 @@ fun MapScreen(
                 )
                 fuel.visible -> FuelPanel(
                     fuel = fuel,
-                    guiding = ui.navigating,
+                    guiding = followingRoute,
+                    viewOnly = ui.approximateGuidance,
                     locked = locked,
                     onGo = { if (!locked && !nav.ui.value.navigating) nav.selectPlace(it) },
                     onAddStop = { place -> if (!locked && nav.ui.value.navigating) withCurrentFix { nav.detourVia(place) } },
@@ -599,6 +618,7 @@ fun MapScreen(
                         onCloseDetour()
                     },
                 )
+                ui.approximateGuidance -> RouteDestination(ui)
                 ui.navigating -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f, fill = false)) { ManeuverBanner(ui) }
                     if (roadEvent != null && roadEventSpot(available) == RoadEventSpot.UNDER_CARD) RoadAheadChip(roadEvent)
@@ -633,7 +653,11 @@ fun MapScreen(
                     onCancel = { if (!locked && !nav.ui.value.navigating) nav.stopNavigation() },
                     onChoose = { if (!locked) nav.chooseRoute(it) },
                     onRefreshCached = { if (!locked) nav.refreshCachedPreview() },
-                    onRefreshPreview = { if (!locked) withCurrentFix { nav.refreshPreview() } },
+                    onRefreshPreview = {
+                        if (!locked) {
+                            if (fallback != null) nav.refreshPreview() else withCurrentFix { nav.refreshPreview() }
+                        }
+                    },
                     onAddStop = { if (!locked) { addingStop = true; nav.onQueryChange("") } },
                     onRemoveStop = { if (!locked) nav.removeStop(it) },
                     saved = ui.destination?.let { d -> places.any { Geo.distance(it.place.point, d.point) < SAVED_SPOT_M } } == true,
@@ -672,7 +696,10 @@ fun MapScreen(
             }
             if (!ui.navigating) {
                 RoundIconButton(Icons.Rounded.MyLocation, stringResource(R.string.map_recenter), onClick = {
-                    withCurrentFix { fix ->
+                    if (fallback != null) {
+                        centeredOnFallback = true
+                        map?.animateCamera(fallback.camera(padLeftPx, padRightPx), 600)
+                    } else withCurrentFix { fix ->
                         map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(fix.lat, fix.lon), 16.0), 600)
                     }
                 })
@@ -776,7 +803,7 @@ internal fun updateDrawnProgress(style: Style, route: Route, alongM: Double) {
     style.applyDrawing(drawing.marker(alongM, SystemClock.elapsedRealtime()))
 }
 
-private fun Style.clearRouteSource(id: String) {
+internal fun Style.clearRouteSource(id: String) {
     getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
 }
 
@@ -849,6 +876,7 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
             )
         }
     }
+    style.addAccuracyArea()
     style.addSource(GeoJsonSource(SRC_ROUTE_ALT))
     style.addLayer(
         LineLayer("route-alt-line", SRC_ROUTE_ALT).withProperties(
@@ -913,6 +941,7 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
             circleColor("#FF9F0A"), circleRadius(10f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(3f)
         )
     )
+    style.addFallbackDot()
     style.addSource(GeoJsonSource(SRC_ME))
     style.addImage(ME_ARROW_IMAGE, markerBitmap(MarkerStyle.look.value))
     style.addLayer(
@@ -1802,6 +1831,7 @@ internal fun FuelPanel(
     onCalculateDetour: ((Place) -> Unit)? = null,
     onCloseDetour: () -> Unit = {},
     locked: Boolean = false,
+    viewOnly: Boolean = false,
 ) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-fuel-panel")) {
         val header: @Composable () -> Unit = {
@@ -1861,7 +1891,7 @@ internal fun FuelPanel(
                         FuelRow(
                             station = station,
                             guiding = guiding,
-                            locked = locked,
+                            locked = locked || viewOnly,
                             selected = !locked && guiding && detourStationKey(detourStation) == detourStationKey(namedPlace),
                             onSelect = onSelectDetourStation.takeIf { guiding && !locked },
                             onGo = onGo,
@@ -2088,6 +2118,19 @@ private fun TripBar(ui: NavUi, onStop: () -> Unit) {
             stringResource(R.string.finish), DeckColors.EndRed, onStop, Modifier.widthIn(min = 104.dp),
             minHeight = 64.dp, horizontalPadding = 14.dp, fontSize = cappedSp(18f),
         )
+    }
+}
+
+@Composable
+internal fun RouteDestination(ui: NavUi) {
+    Row(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(DeckColors.RouteBlue)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Rounded.MyLocation, null, tint = Color.White, modifier = Modifier.size(26.dp))
+        Text(ui.destination?.name ?: stringResource(R.string.nav_title), color = Color.White,
+            fontSize = cappedSp(19f), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

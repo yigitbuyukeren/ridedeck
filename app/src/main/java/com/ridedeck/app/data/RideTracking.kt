@@ -107,6 +107,8 @@ class RideTracking(private val context: Context) {
         gps.set(SERVICE_DEMAND, serviceTracking)
         // Unchanged demand still retries start: permission can be granted while the screen stays up.
         gps.retry()
+        // Neither the ride service nor the overlay may keep approximate map updates alive.
+        location.setMapVisible(screens.isNotEmpty())
     }
 
     private companion object {

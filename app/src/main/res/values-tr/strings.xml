@@ -5,7 +5,9 @@
     <string name="overlay_title">Hız şeridi (diğer uygulamaların üstünde)</string>
     <string name="overlay_desc">Harita tam ekranken hız ve saat görünür. \"Üstte göster\" izni gerekir.</string>
     <string name="speed_unit">km/sa</string>
-    <string name="gps_waiting">GPS bekleniyor…</string>
+    <string name="gps_waiting">Konum aranıyor…</string>
+    <string name="location_ready">Konum bulundu</string>
+    <string name="location_recent">Son bilinen konum</string>
     <string name="nav_title">Navigasyon</string>
     <string name="perm_location">Konum</string>
     <string name="perm_location_desc">Hız göstergesi için GPS</string>

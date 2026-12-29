@@ -11,7 +11,7 @@ data class ActiveTripSnapshot(
 ) {
     companion object {
         fun from(ui: NavUi, options: RouteOptions): ActiveTripSnapshot = ActiveTripSnapshot(
-            guiding = ui.navigating,
+            guiding = ui.turnByTurn,
             destination = ui.destination,
             finalDestination = ui.finalDestination,
             stopsAhead = ui.stops.drop(ui.stopsPassed),

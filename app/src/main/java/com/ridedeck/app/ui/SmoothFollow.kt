@@ -12,6 +12,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.ridedeck.app.data.CameraPlan
 import com.ridedeck.app.data.FrameThrottle
 import com.ridedeck.app.data.LocationState
+import com.ridedeck.app.data.MapFallback
 import com.ridedeck.app.data.PositionSmoother
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteSnap
@@ -58,6 +59,7 @@ internal fun SmoothFollow(
     route: Route? = null,
     progressIndex: Int = 0,
     progressFraction: Double = 0.0,
+    mapFallback: MapFallback? = null,
 ) {
     val compass = rememberCompassHeading()
     val latestMe by rememberUpdatedState(me)
@@ -74,23 +76,23 @@ internal fun SmoothFollow(
     val snapper = remember { RouteSnap() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    LaunchedEffect(me.fixAtMs, styleReady) {
+    val approximate = mapFallback != null
+    LaunchedEffect(map, styleReady, mapFallback) {
+        if (styleReady) map?.style?.drawFallback(mapFallback)
+    }
+    LaunchedEffect(me.fixAtMs, me.elapsedRealtimeMs, styleReady, approximate) {
         val elapsed = SystemClock.elapsedRealtime()
-        val canShowPosition = me.fixAtMs > 0L &&
-            me.gpsProviderEnabled != false &&
-            me.locationPermissionGranted != false &&
-            me.lat.isFinite() && me.lon.isFinite()
-        if (me.hasFreshFix(System.currentTimeMillis(), elapsed)) {
+        if (!approximate && me.hasFreshFix(System.currentTimeMillis(), elapsed)) {
             val ageMs = if (me.elapsedRealtimeMs > 0L) elapsed - me.elapsedRealtimeMs else 0L
             smoother.onFix(me.lat, me.lon, me.speedKmh / 3.6, me.bearing, System.nanoTime() - ageMs * 1_000_000L)
-        } else if (canShowPosition) {
-            // Keep the last-known position marker visible without dead-reckoning when a fix ages past 5 s
-            // (for example, while previewing a route, stopped at a light, or after a day/night style reload).
-            smoother.onFix(me.lat, me.lon, 0.0, me.bearing, System.nanoTime())
-        } else smoother.reset()
+        } else {
+            smoother.reset()
+            if (styleReady) map?.style?.clearRouteSource(SRC_ME)
+        }
     }
 
-    LaunchedEffect(map, styleReady, lifecycle) {
+    LaunchedEffect(map, styleReady, lifecycle, approximate, me.fixAtMs > 0L) {
+        if (approximate || me.fixAtMs == 0L) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

@@ -5,7 +5,9 @@
     <string name="overlay_title">Speed strip (over other apps)</string>
     <string name="overlay_desc">Speed and clock show while the map is full screen. Requires the \"Display over other apps\" permission.</string>
     <string name="speed_unit">km/h</string>
-    <string name="gps_waiting">Waiting for GPS…</string>
+    <string name="gps_waiting">Finding your location…</string>
+    <string name="location_ready">Location found</string>
+    <string name="location_recent">Last known location</string>
     <string name="nav_title">Navigation</string>
     <string name="perm_location">Location</string>
     <string name="perm_location_desc">GPS for the speedometer</string>

@@ -97,7 +97,7 @@ class RoadAheadController(
     }
 
     private fun onNav(ui: NavUi) {
-        val current = ui.route?.takeIf { ui.navigating && it.shape.size >= 2 }
+        val current = ui.route?.takeIf { ui.turnByTurn && it.shape.size >= 2 }
         if (current !== route) load(current)
         if (current == null) return
         val fix = location.value

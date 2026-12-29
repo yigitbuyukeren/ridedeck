@@ -230,7 +230,7 @@ private fun RideStrip(speedShown: Int?, nav: NavUi, call: CallState) {
             delay(1000)
         }
     }
-    val maneuver = nav.route?.maneuvers?.getOrNull(nav.maneuverIndex)?.takeIf { nav.navigating }
+    val maneuver = nav.route?.maneuvers?.getOrNull(nav.maneuverIndex)?.takeIf { nav.turnByTurn }
     Row(
         modifier = Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x26FFFFFF)).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

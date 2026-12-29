@@ -54,16 +54,23 @@ class LocationRepository(private val context: Context) {
     private var active = false
 
     // Debug replay of a route in place of the GPS chip (see DebugSim); real fixes are ignored meanwhile.
-    private val simScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var simJob: Job? = null
     private var simulating = false
     private var usingSimulatedFix = false
+
+    private val fallback = MapFallbackTracker(scope, AndroidMapLocationSource(context, manager), SystemClock::elapsedRealtime) {
+        _state.value.takeUnless { simulating || usingSimulatedFix }
+    }
+    val mapFallback: StateFlow<MapFallback?> = fallback.state
+    internal fun setMapVisible(visible: Boolean) = fallback.setVisible(visible)
 
     /** Replays [fixes] one per second divided by [multiplier] as if they came from the chip; the first is published at once. */
     fun simulate(fixes: List<LocationState>, multiplier: Int) {
         stopSimulation()
         if (fixes.isEmpty()) return
         simulating = true
+        fallback.gpsChanged()
         speedFilter.reset()
         fun publish(f: LocationState) {
             val measuredAt = SystemClock.elapsedRealtime()
@@ -77,7 +84,7 @@ class LocationRepository(private val context: Context) {
             )
         }
         publish(fixes.first())
-        simJob = simScope.launch {
+        simJob = scope.launch {
             for (f in fixes.drop(1)) {
                 delay(1000L / multiplier.coerceAtLeast(1))
                 if (!isActive) return@launch
@@ -94,7 +101,10 @@ class LocationRepository(private val context: Context) {
         simJob = null
         simulating = false
         usingSimulatedFix = false
-        if (wasSimulating) invalidateFix()
+        if (wasSimulating) {
+            invalidateFix()
+            fallback.gpsChanged()
+        }
     }
 
     /** Smoothed speed for the screen; the raw speed in [state] stays untouched. */
@@ -110,7 +120,12 @@ class LocationRepository(private val context: Context) {
     // would crash with AbstractMethodError the first time the GPS is switched off or on.
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (simulating) return
+            if (!active || simulating || location.provider != LocationManager.GPS_PROVIDER) return
+            if (!context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                start()
+                fallback.gpsChanged()
+                return
+            }
             val hasSpeed = location.hasSpeed() && location.speed.isFinite() && location.speed >= 0f
             val kmh = if (hasSpeed) SpeedUtil.msToKmh(location.speed) else 0
             val nowReal = SystemClock.elapsedRealtime()
@@ -150,6 +165,7 @@ class LocationRepository(private val context: Context) {
                 gpsProviderEnabled = previous.gpsProviderEnabled,
                 locationPermissionGranted = previous.locationPermissionGranted,
             )
+            fallback.gpsChanged()
         }
 
         override fun onProviderEnabled(provider: String) {
@@ -160,6 +176,7 @@ class LocationRepository(private val context: Context) {
             if (provider == LocationManager.GPS_PROVIDER) {
                 invalidateFix()
                 _state.value = _state.value.copy(gpsProviderEnabled = false)
+                fallback.gpsChanged()
             }
         }
 
@@ -171,13 +188,13 @@ class LocationRepository(private val context: Context) {
     fun start() {
         val providerEnabled = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrNull()
         val permissionGranted = context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-        _state.value = _state.value.copy(gpsProviderEnabled = providerEnabled, locationPermissionGranted = permissionGranted)
         if (!permissionGranted) {
             if (active) runCatching { manager.removeUpdates(listener) }
             active = false
-            invalidateFix()
+            clearRestrictedFix(providerEnabled)
             return
         }
+        _state.value = _state.value.copy(gpsProviderEnabled = providerEnabled, locationPermissionGranted = true)
         if (providerEnabled == false) invalidateFix()
         // Register even while GPS is disabled, so turning it back on delivers provider callbacks and fixes.
         if (active) return
@@ -185,8 +202,7 @@ class LocationRepository(private val context: Context) {
             manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
             active = true
         } catch (_: SecurityException) {
-            invalidateFix()
-            _state.value = _state.value.copy(locationPermissionGranted = false)
+            clearRestrictedFix(providerEnabled)
         } catch (_: IllegalArgumentException) {
             invalidateFix()
             _state.value = _state.value.copy(gpsProviderEnabled = false)
@@ -194,10 +210,16 @@ class LocationRepository(private val context: Context) {
     }
 
     fun stop() {
+        setMapVisible(false)
         stopSimulation()
         if (active) runCatching { manager.removeUpdates(listener) }
         active = false
         invalidateFix()
+    }
+
+    private fun clearRestrictedFix(providerEnabled: Boolean?) {
+        speedFilter.reset()
+        _state.value = LocationState(gpsProviderEnabled = providerEnabled, locationPermissionGranted = false, hasSpeed = false)
     }
 
     private fun invalidateFix() {
