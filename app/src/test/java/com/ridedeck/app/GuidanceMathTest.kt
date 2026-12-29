@@ -1,5 +1,6 @@
 package com.ridedeck.app
 
+import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.GeoPoint
 import com.ridedeck.app.data.Maneuver
 import com.ridedeck.app.data.PromptSchedule
@@ -146,10 +147,38 @@ class GeoSliceTest {
     @Test
     fun sliceCoversMetresAroundThePoint() {
         val shape = (0..20).map { GeoPoint(41.0 + it * 0.0009, 29.0) } // ~100 m apart
-        val c = com.ridedeck.app.data.Route(shape, emptyList(), 1.0, 1.0).cumulative
-        val part = com.ridedeck.app.data.Geo.slice(shape, c, 10, 150.0, 120.0)
-        assertEquals(shape[9], part.first())
-        assertEquals(shape[11], part.last())
-        assertEquals(3, com.ridedeck.app.data.Geo.slice(shape, c, 10, 5.0, 5.0).size)
+        val c = Route(shape, emptyList(), 1.0, 1.0).cumulative
+        val part = Geo.slice(shape, c, 10, 150.0, 120.0)
+        assertEquals(shape.subList(9, 12), part.drop(1).dropLast(1))
+        assertEquals(150.0, Geo.distance(shape[10], part.first()), 0.001)
+        assertEquals(120.0, Geo.distance(shape[10], part.last()), 0.001)
+        val short = Geo.slice(shape, c, 10, 5.0, 5.0)
+        assertEquals(3, short.size)
+        assertEquals(10.0, Geo.distance(short.first(), short.last()), 0.001)
+    }
+
+    @Test
+    fun sparseRightTurnKeepsBothLegsEvenWithOnlyOneNearbyVertex() {
+        val turn = GeoPoint(39.93, 32.85)
+        val shape = listOf(Geo.offset(turn, 180.0, 280.0), turn, Geo.offset(turn, 90.0, 10.0), Geo.offset(turn, 90.0, 120.0))
+        val part = Geo.slice(shape, Route(shape, emptyList(), 1.0, 1.0).cumulative, 1, 60.0, 45.0)
+        assertEquals(listOf(turn, shape[2]), part.subList(1, 3))
+        assertEquals(60.0, Geo.distance(turn, part.first()), 0.001)
+        assertEquals(45.0, Geo.distance(turn, part.last()), 0.001)
+        assertEquals(180.0, Geo.bearing(turn, part.first()), 0.01)
+        assertEquals(90.0, Geo.bearing(turn, part.last()), 0.01)
+    }
+
+    @Test
+    fun repeatedVerticesAndExactBoundsDoNotDuplicatePoints() {
+        val a = GeoPoint(39.93, 32.85)
+        val b = Geo.offset(a, 90.0, 12.0)
+        val c = Geo.offset(b, 0.0, 10.0)
+        val shape = listOf(a, a, b, b, c, c)
+        val cumulative = Route(shape, emptyList(), 1.0, 1.0).cumulative
+        assertEquals(listOf(a, b, c), Geo.slice(shape, cumulative, 2, 100.0, 100.0))
+        assertEquals(listOf(b), Geo.slice(shape, cumulative, 2, 0.0, 0.0))
+        assertEquals(listOf(a, b), Geo.slice(shape, cumulative, 0, 10.0, cumulative[2]))
+        assertTrue(Geo.slice(shape, doubleArrayOf(), 1, 1.0, 1.0).isEmpty())
     }
 }

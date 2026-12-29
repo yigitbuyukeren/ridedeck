@@ -1071,6 +1071,31 @@ class NavigationControllerTest {
         assertFalse(keepsRideAlive)
     }
 
+    @Test fun acknowledgingFinalArrivalClearsSummaryAndKeepsArrivalReason() {
+        startGuidance()
+        drive(20)
+        assertTrue(nav.ui.value.arrived)
+        nav.dismissArrival()
+        assertFalse(nav.ui.value.arrived)
+        assertNull(nav.ui.value.route)
+        assertNull(nav.ui.value.destination)
+        assertEquals(NavigationTermination.ARRIVED, nav.ui.value.termination)
+    }
+
+    @Test fun dismissingAnOldArrivalCannotCancelGuidanceOrAPlannedStop() {
+        val ride = bindRide()
+        startGuidance()
+        nav.dismissArrival()
+        assertTrue(nav.ui.value.navigating)
+        nav.detourVia(Place("Stop", "", dest.point))
+        location.value = fixAt(nav.ui.value.route!!.shape.last())
+        assertTrue(nav.ui.value.arrived)
+        nav.dismissArrival()
+        assertEquals(dest, nav.ui.value.finalDestination)
+        assertTrue(nav.ui.value.arrived)
+        assertEquals(RidePhase.ACTIVE, ride.state.value.phase)
+    }
+
     @Test fun plannedStopAndFailedContinuationKeepTheRideAliveUntilUserFinishes() {
         val ride = bindRide()
         startGuidance()

@@ -2,7 +2,7 @@
 
 Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS.md](RELEASE_READINESS.md) içindedir. Aşağıdaki tarihli kayıtlar yeniden çalıştırılmış test sonucu değildir.
 
-**Son güncelleme:** 2026-12-28
+**Son güncelleme:** 2026-12-29
 
 ## Güncel özet
 
@@ -11,6 +11,13 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Ürün kapsamı:** Tek genel araç profili `VehicleProfile.AUTO` kullanılır (Valhalla `auto` costing, 240 km/sa gösterge üst sınırı, 5,0 g kaza darbesi eşiği, 30 km/sa hareket eşiği, `crashNeedsTilt = false`, yalnız benzin durağı). RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi sürüş panelidir; CarPlay veya Android Auto entegrasyonu/projeksiyonu değildir. Araç seçici yoktur; eski araç/asistan/widget verisi göç kodu kaldırılmıştır. Ayarlar 6 bölüme ayrılmıştır (Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem).
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
+
+## 2026-12-29 — Hız göstergesi ve kavşak takibi (henüz yayımlanmadı)
+
+- **Hız** · Kadran ve harita normal hız artışlarını GPS ölçümleri arasına yayar. Frenlemede gösterge beklemez. Limit uyarısı, kaza algılama ve yolculuk kaydı için kullanılan hız değişmedi. API 35 emülatöründe 0–60 km/sa hızlanma kaydında tüm tam sayılar sırayla göründü. Önceki kayıtta gösterge 39'dan 41'e atlıyordu.
+- **Navigasyon** · İnce beyaz kılavuz kavşağın iki kolunu metreyle ölçer ve çıkış yönünü okla gösterir. Geçilen yol konum okuyla birlikte griye döner. Takip kamerası dönüşü yakındaki yolun yönüne göre izler. Ankara'da 1× kayıtta bir sağ ve iki sol dönüş kontrol edildi. Düz kesimde her kayıttan 45 karede ölçülen ok ile rota arasındaki mutlak açı farkının ortancası 13,1°'den 0,2°'ye indi.
+- **Varış** · 1,9 km'lik rota 4× simülasyonda tamamlandı. Son hedefte **Tamam** tek dokunuşla aramaya döndü. Etkin yolculuğu veya ara durakta kalan rotayı bitirirken onay korunuyor.
+- **Yerel kontrol** · Debug JVM 948/948, atlanan yok. Lint 0 hata, 91 uyarı, 3 ipucu. Debug APK derlendi ve API 35'te ilgili 10 Android testi geçti. Fiziksel cihaz ve gerçek sürüş denenmedi.
 
 ## 2026-12-28 — Navigasyon yenilemesi (henüz yayımlanmadı)
 

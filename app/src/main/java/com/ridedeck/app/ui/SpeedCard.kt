@@ -59,6 +59,41 @@ import androidx.compose.ui.unit.sp
 import com.ridedeck.app.GpsUi
 import com.ridedeck.app.R
 
+/** Return false from [frame] to stop requesting frames once the readout is at rest. */
+private suspend fun speedFrames(lowPower: Boolean, frame: (Double) -> Boolean) {
+    val minFrameNs = if (lowPower) 66_000_000L else 0L
+    var last = 0L
+    var running = true
+    while (running) {
+        withFrameNanos { now ->
+            if (last != 0L && now - last < minFrameNs) return@withFrameNanos
+            val dt = if (last == 0L) 0.0 else (now - last) / 1_000_000_000.0
+            last = now
+            running = frame(dt)
+        }
+    }
+}
+
+/** For a chip fed by discrete filtered km/h readings. Only request frames during a transition. */
+@Composable
+internal fun rememberSpeedDigit(shown: Int?, lowPower: Boolean = false, fixIntervalMs: Int? = null): Int? {
+    if (shown == null || shown < 0) return null
+    val smoother = remember { SpeedSmoother() }
+    var digit by remember { mutableIntStateOf(shown) }
+    LaunchedEffect(shown, lowPower) {
+        val target = shown.toDouble()
+        smoother.step(target, 0.0, fixIntervalMs)
+        digit = smoother.digit()
+        if (smoother.value == target) return@LaunchedEffect
+        speedFrames(lowPower) { dt ->
+            smoother.step(target, dt, fixIntervalMs)
+            digit = smoother.digit()
+            smoother.value != target
+        }
+    }
+    return digit
+}
+
 @Composable
 fun SpeedCard(
     gps: GpsUi,
@@ -80,7 +115,7 @@ fun SpeedCard(
     permissionLabel: String? = null,
     onClick: () -> Unit = {},
 ) {
-    // One short display transition follows each measured target; recovery starts at the new speed.
+    // Poll the provider even at rest so a stale fix disappears as soon as its hold expires.
     val smoother = remember { SpeedSmoother() }
     var fraction by remember { mutableFloatStateOf(0f) }
     var digit by remember { mutableIntStateOf(0) }
@@ -90,20 +125,14 @@ fun SpeedCard(
     val currentGps by rememberUpdatedState(gps)
     val currentProvider by rememberUpdatedState(speedProvider)
     LaunchedEffect(maxKmh, lowPower) {
-        val minFrameNs = if (lowPower) 66_000_000L else 0L
-        var last = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (last != 0L && now - last < minFrameNs) return@withFrameNanos
-                val dt = if (last == 0L) 0.0 else (now - last) / 1_000_000_000.0
-                last = now
-                val shown = if (currentGps.hasFix) currentProvider() else null
-                val displayed = smoother.update(shown, dt)
-                fraction = if (displayed == null) 0f else (displayed / maxKmh).toFloat().coerceIn(0f, 1f)
-                digit = smoother.digit()
-                if (shown != null) hadSpeed = true
-                unknown = displayed == null
-            }
+        speedFrames(lowPower) { dt ->
+            val shown = if (currentGps.hasFix) currentProvider() else null
+            val displayed = smoother.update(shown, dt, currentGps.fixIntervalMs)
+            fraction = if (displayed == null) 0f else (displayed / maxKmh).toFloat().coerceIn(0f, 1f)
+            digit = smoother.digit()
+            if (displayed != null) hadSpeed = true
+            unknown = displayed == null
+            true
         }
     }
     val palette = LocalDeckPalette.current

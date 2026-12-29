@@ -2,11 +2,14 @@ package com.ridedeck.app
 
 import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.GeoPoint
+import com.ridedeck.app.data.PositionSmoother
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteSnap
+import com.ridedeck.app.data.shortestTurn
 import kotlin.math.cos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -123,5 +126,83 @@ class RouteSnapTest {
     fun noRouteIsDrawnRaw() {
         val fix = GeoPoint(41.0003, 29.0001)
         assertFalse(RouteSnap().display(null, 0, 0.0, fix, bearing = 0.0, speedMps = 10.0).onRoute)
+    }
+
+    private val corner = GeoPoint(41.001, 29.0)
+
+    private fun bend(exit: Double): Route = Route(
+        listOf(Geo.offset(corner, 180.0, 100.0), corner, Geo.offset(corner, exit, 100.0)),
+        emptyList(), 200.0, 20.0,
+    )
+
+    @Test
+    fun noEarlyCameraTurnEvenWhenStraightExtrapolationReachesOrPassesTheJunction() {
+        for (exit in listOf(90.0, 270.0)) {
+            val route = bend(exit)
+            val snap = RouteSnap()
+            for (before in listOf(25.0, 10.0, 3.0, 0.0, -8.0)) {
+                val fix = Geo.offset(corner, 180.0, before)
+                val shown = snap.display(route, 0, 0.9, fix, 0.0, 58.0 / 3.6)
+                assertTrue(shown.onRoute)
+                assertEquals(0.0, shortestTurn(shown.roadBearing!!), 0.01)
+                assertTrue(shown.snappedAlongM!! <= route.cumulative[1])
+            }
+            val missed = snap.display(route, 0, 1.0, Geo.offset(corner, 0.0, 26.0), 0.0, 16.0)
+            assertFalse(missed.onRoute)
+            assertNull(missed.snappedAlongM)
+        }
+    }
+
+    @Test
+    fun localTangentLooksFurtherAtSpeedButNeverAcrossADistantBend() {
+        val route = bend(45.0)
+        fun heading(before: Double, speed: Double) = RouteSnap().display(
+            route, 0, 0.9, Geo.offset(corner, 180.0, before), 0.0, speed,
+        ).roadBearing!!
+        assertEquals(0.0, shortestTurn(heading(4.0, 3.0)), 0.01)
+        assertTrue(heading(4.0, 20.0) in 10.0..30.0)
+        assertEquals(0.0, shortestTurn(heading(9.0, 50.0)), 0.01)
+    }
+
+    @Test
+    fun oneHertzFixesTraverseTheCornerOnThePolylineAtBothFrameRates() {
+        for (fps in listOf(15, 60)) {
+            val route = bend(90.0)
+            val smoother = PositionSmoother()
+            val snap = RouteSnap()
+            var previousM = 92.0
+            for (frame in 0..(2 * fps)) {
+                val now = frame * 1_000_000_000L / fps
+                val bearing = if (frame < fps) 0.0 else 90.0
+                if (frame % fps == 0) {
+                    val p = if (frame == 0) Geo.offset(corner, 180.0, 8.0)
+                    else Geo.offset(corner, 90.0, 16.0 * (frame / fps) - 8.0)
+                    smoother.onFix(p.lat, p.lon, 16.0, bearing.toFloat(), now)
+                }
+                val f = smoother.step(now, 0.0)!!
+                val shown = snap.display(route, 0, 1.0, f.estimate, bearing, 16.0, f.positionEase)
+                val metres = shown.snappedAlongM!!
+                assertTrue("jump at $fps fps: $previousM to $metres", metres - previousM in -0.001..(36.0 / fps))
+                if (metres < 100.0) assertEquals(corner.lon, shown.point.lon, 1e-9)
+                else assertEquals(corner.lat, shown.point.lat, 1e-9)
+                if (frame < fps) assertEquals(0.0, shortestTurn(shown.roadBearing!!), 0.01)
+                if (frame == 2 * fps) assertEquals(90.0, shown.roadBearing!!, 0.01)
+                previousM = metres
+            }
+            assertTrue(previousM in 118.0..121.0)
+        }
+    }
+
+    @Test
+    fun routeChangeAndSnapLossDiscardAlongRouteEasing() {
+        val snap = RouteSnap()
+        val first = bend(90.0)
+        val next = bend(270.0)
+        snap.display(first, 0, 0.95, Geo.offset(corner, 180.0, 5.0), 0.0, 10.0)
+        val changed = snap.display(next, 1, 0.1, Geo.offset(corner, 270.0, 10.0), 270.0, 10.0, 0.05)
+        assertEquals(110.0, changed.snappedAlongM!!, 0.01)
+        assertFalse(snap.display(next, 1, 0.1, corner, 135.0, 10.0, 0.05).onRoute)
+        val resumed = snap.display(next, 1, 0.2, Geo.offset(corner, 270.0, 20.0), 270.0, 10.0, 0.05)
+        assertEquals(120.0, resumed.snappedAlongM!!, 0.01)
     }
 }

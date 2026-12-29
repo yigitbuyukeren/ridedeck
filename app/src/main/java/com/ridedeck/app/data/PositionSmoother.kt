@@ -3,7 +3,6 @@ package com.ridedeck.app.data
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.min
 import kotlin.math.sin
 
 /** Signed angle [a,b] gives in degrees, in [-180, 180). */
@@ -22,7 +21,14 @@ internal fun shortestTurn(deltaDeg: Double): Double = ((deltaDeg % 360) + 540) %
  * Pure maths; the caller supplies a monotonic clock in nanoseconds.
  */
 class PositionSmoother {
-    data class Frame(val lat: Double, val lon: Double, val bearing: Double)
+    data class Frame(
+        val lat: Double,
+        val lon: Double,
+        val bearing: Double,
+        // On a matched route, ease this same estimate in metres along the line instead of in lat/lon.
+        val estimate: GeoPoint,
+        val positionEase: Double,
+    )
 
     private var fixLat = 0.0
     private var fixLon = 0.0
@@ -72,17 +78,19 @@ class PositionSmoother {
         val moving = heading != null && fixSpeedMps > MIN_MOVING_MPS
         // Position: dead reckoned straight along the last fix's own heading, exactly as before;
         // the turn-rate estimate steers only the camera, never the drawn position.
-        val ahead = if (moving) fixSpeedMps * min((nowNanos - fixAtNanos) / 1e9, MAX_AHEAD_S) else 0.0
+        val ageS = ((nowNanos - fixAtNanos) / 1e9).coerceIn(0.0, MAX_AHEAD_S)
+        val ahead = if (moving) fixSpeedMps * ageS else 0.0
         val cosLat = cos(Math.toRadians(fixLat))
         val rad = Math.toRadians(heading ?: 0.0)
         val targetLat = fixLat + Math.toDegrees(ahead * cos(rad) / EARTH_RADIUS_M)
         val targetLon = fixLon + Math.toDegrees(ahead * sin(rad) / (EARTH_RADIUS_M * cosLat))
+        val estimate = GeoPoint(targetLat, targetLon)
         // Camera heading: between fixes it keeps turning at the estimated rate, but never further than
         // MAX_HEADING_EXTRAP_DEG from the latest fix's own bearing, so a stale or wild estimate cannot
         // turn the camera away from what the GPS last said.
         val targetBearing = when {
             moving -> {
-                val dev = shortestTurn(turnRateDps * min((nowNanos - fixAtNanos) / 1e9, MAX_AHEAD_S))
+                val dev = shortestTurn(turnRateDps * ageS)
                     .coerceIn(-MAX_HEADING_EXTRAP_DEG, MAX_HEADING_EXTRAP_DEG)
                 heading + dev
             }
@@ -95,7 +103,7 @@ class PositionSmoother {
             shownLat = targetLat; shownLon = targetLon; shownBearing = targetBearing
             shownAtNanos = nowNanos
             started = true
-            return Frame(shownLat, shownLon, shownBearing)
+            return Frame(shownLat, shownLon, shownBearing, estimate, 1.0)
         }
         val dt = ((nowNanos - shownAtNanos) / 1e9).coerceIn(0.0, 0.25)
         shownAtNanos = nowNanos
@@ -104,16 +112,12 @@ class PositionSmoother {
             Math.toRadians(targetLat - shownLat) * EARTH_RADIUS_M,
             Math.toRadians(targetLon - shownLon) * EARTH_RADIUS_M * cosLat,
         )
-        if (jumpM > SNAP_M) {
-            shownLat = targetLat; shownLon = targetLon
-        } else {
-            val k = 1 - exp(-dt / POSITION_TAU_S)
-            shownLat += (targetLat - shownLat) * k
-            shownLon += (targetLon - shownLon) * k
-        }
+        val k = if (jumpM > SNAP_M) 1.0 else 1 - exp(-dt / POSITION_TAU_S)
+        shownLat += (targetLat - shownLat) * k
+        shownLon += (targetLon - shownLon) * k
         val turn = shortestTurn(targetBearing - shownBearing)
         shownBearing = (shownBearing + turn * (1 - exp(-dt / BEARING_TAU_S)) + 360) % 360
-        return Frame(shownLat, shownLon, shownBearing)
+        return Frame(shownLat, shownLon, shownBearing, estimate, k)
     }
 
     fun reset() {

@@ -109,30 +109,49 @@ class SpeedFilter {
 }
 
 /**
- * Follows the measured speed once per frame with a short exponential transition (about 80 ms), and turns it into a
- * whole number that only changes when the value is clearly past the half, so it does not flicker between two digits.
+ * Display only. Spread a normal rise evenly over part of the last fix interval. Repeated frames of
+ * the same measurement finish at that speed and hold it. No velocity is projected into the next fix.
  */
 class SpeedSmoother {
     var value = 0.0
         private set
     private var shown = 0
-    private var hadTarget = false
+    private var target: Double? = null
+    private var start = 0.0
+    private var elapsedS = 0.0
+    private var durationS = 0.0
 
     /** Missing speed hides the readout; the next measured speed starts without a false sweep from zero. */
-    fun update(targetKmh: Double?, dtS: Double): Double? {
+    fun update(targetKmh: Double?, dtS: Double, fixIntervalMs: Int? = null): Double? {
         if (targetKmh == null || !targetKmh.isFinite() || targetKmh < 0) {
-            hadTarget = false
+            target = null
             return null
         }
-        step(targetKmh, if (hadTarget) dtS else 0.0)
-        hadTarget = true
-        return value
+        return step(targetKmh, dtS, fixIntervalMs)
     }
 
-    fun step(targetKmh: Double, dtS: Double): Double {
-        if (!targetKmh.isFinite() || !dtS.isFinite() || targetKmh < 0) return value
-        value = if (dtS <= 0.0 || abs(targetKmh - value) > SNAP_KMH) targetKmh
-        else value + (targetKmh - value) * (1 - exp(-dtS / TIME_CONSTANT_S))
+    fun step(targetKmh: Double, dtS: Double, fixIntervalMs: Int? = null): Double {
+        if (!targetKmh.isFinite() || !dtS.isFinite() || targetKmh < 0 || dtS < 0) return value
+        val previous = target
+        if (previous != targetKmh) {
+            target = targetKmh
+            val rise = targetKmh - value
+            // After a pause there may have been no frame to observe the expired fix.
+            val expired = fixIntervalMs != null && fixIntervalMs > SpeedFilter.MOVING_HOLD_S * 1000
+            // A brake may interrupt a rise while the new measurement is still above the dial.
+            if (previous == null || expired || targetKmh < previous || rise >= SNAP_KMH) {
+                value = targetKmh
+                if (previous == null || expired) shown = value.roundToInt()
+                return value
+            }
+            start = value
+            elapsedS = 0.0
+            val intervalMs = fixIntervalMs?.takeIf { it > 0 } ?: DEFAULT_INTERVAL_MS
+            durationS = minOf(intervalMs / 1000.0 * INTERVAL_FRACTION, MAX_RISE_S, rise * MAX_SECONDS_PER_KMH)
+        }
+        if (value == targetKmh) return value
+        elapsedS += dtS
+        value = if (elapsedS >= durationS) targetKmh else start + (targetKmh - start) * (elapsedS / durationS)
         return value
     }
 
@@ -144,8 +163,11 @@ class SpeedSmoother {
     }
 
     companion object {
-        const val TIME_CONSTANT_S = 0.08
         const val HYSTERESIS = 0.1
-        private const val SNAP_KMH = 60.0
+        private const val DEFAULT_INTERVAL_MS = 1000
+        private const val INTERVAL_FRACTION = 0.72
+        private const val MAX_RISE_S = 0.72
+        private const val MAX_SECONDS_PER_KMH = 0.18
+        private const val SNAP_KMH = 12.0
     }
 }

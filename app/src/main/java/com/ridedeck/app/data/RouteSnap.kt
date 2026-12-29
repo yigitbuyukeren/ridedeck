@@ -1,20 +1,26 @@
 package com.ridedeck.app.data
 
+import kotlin.math.abs
+
 /**
- * Keeps the drawn position marker on the road while the driver is actually on it: the smoothed fix is
+ * Keeps the drawn position marker on the road while the driver is actually on it: the position estimate is
  * projected onto the nearby route polyline, so a few metres of GPS noise no longer put the arrow
  * beside the line.
  *
- * This is display-only. Guidance, off-route detection and re-routing keep using the raw fix, and the
- * route progress split is not advanced by it. The marker is pulled onto the line only when the fix is
- * genuinely close and its heading agrees with that stretch of road; a real deviation or turn-off is
- * left where the GPS says, so the driver can see it.
+ * Only the marker, camera and drawn route split use this result. Guidance, off-route detection and
+ * re-routing keep using the raw fix. A distant fix or a conflicting heading releases the marker.
  */
 class RouteSnap {
     private var snapped = false
     private var routeRef: Route? = null
+    private var drawnAlongM = 0.0
 
-    data class Display(val point: GeoPoint, val onRoute: Boolean, val roadBearing: Double? = null)
+    data class Display(
+        val point: GeoPoint,
+        val onRoute: Boolean,
+        val roadBearing: Double? = null,
+        val snappedAlongM: Double? = null,
+    )
 
     /**
      * The point to draw for [fix], given the route and the last matched [progressIndex]/[progressFraction].
@@ -28,6 +34,7 @@ class RouteSnap {
         fix: GeoPoint,
         bearing: Double?,
         speedMps: Double,
+        positionEase: Double = 1.0,
     ): Display {
         if (route !== routeRef) {
             routeRef = route
@@ -56,7 +63,7 @@ class RouteSnap {
         var bestScore = Double.MAX_VALUE
         for (i in start..end) {
             val segmentEndM = cumulative[i + 1]
-            if (segmentEndM < fromM) continue
+            if (segmentEndM < fromM || segmentEndM <= cumulative[i]) continue
             val proj = Geo.project(fix, shape[i], shape[i + 1])
             var score = proj.distanceM
             if (bearing != null && speedMps >= MIN_HEADING_SPEED_MPS && segmentEndM - cumulative[i] > 3.0) {
@@ -76,27 +83,33 @@ class RouteSnap {
             snapped = false
             return Display(fix, false)
         }
-        val a = shape[bestIndex]
-        val b = shape[bestIndex + 1]
-        val t = match.fraction
-        val snappedPoint = GeoPoint(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
-        val snappedAlong = cumulative[bestIndex] + t * (cumulative[bestIndex + 1] - cumulative[bestIndex])
-        val aheadTargetM = (snappedAlong + HEADING_LOOKAHEAD_M).coerceAtMost(cumulative.last())
-        var j = bestIndex
-        while (j < shape.size - 2 && cumulative[j + 1] < aheadTargetM) j++
-        val segLen = cumulative[j + 1] - cumulative[j]
-        val u = if (segLen > 0.0) ((aheadTargetM - cumulative[j]) / segLen).coerceIn(0.0, 1.0) else 0.0
-        val aheadPoint = GeoPoint(
-            shape[j].lat + (shape[j + 1].lat - shape[j].lat) * u,
-            shape[j].lon + (shape[j + 1].lon - shape[j].lon) * u,
-        )
-        val roadBearing = if (aheadTargetM - snappedAlong >= 2.0) {
-            Geo.bearing(snappedPoint, aheadPoint)
-        } else {
-            Geo.bearing(a, b)
+        val matchedM = cumulative[bestIndex] + match.fraction * (cumulative[bestIndex + 1] - cumulative[bestIndex])
+        // Ease distance only after matching. A new fix beyond a corner must travel via the vertex,
+        // not diagonally across it or wait for an independently smoothed heading to catch up.
+        drawnAlongM = if (snapped && abs(matchedM - drawnAlongM) <= RELEASE_M) {
+            drawnAlongM + (matchedM - drawnAlongM) * positionEase
+        } else matchedM
+        val point = Geo.pointAt(shape, cumulative, drawnAlongM)
+
+        // Sample a short local tangent. Never look into a sharp turn the fix has not taken:
+        // straight dead reckoning can reach the end of the incoming segment even on a missed turn.
+        val lookAheadM = (speedMps * 0.35).coerceIn(3.0, 8.0)
+        var aheadM = (drawnAlongM + lookAheadM).coerceAtMost(cumulative.last())
+        var next = bestIndex + 1
+        while (next < shape.lastIndex && cumulative[next] < aheadM) {
+            if (bearing != null && cumulative[next + 1] > cumulative[next] &&
+                RouteMatcher.angleBetween(Geo.bearing(shape[next], shape[next + 1]), bearing) > MAX_ANGLE_DEG
+            ) {
+                aheadM = cumulative[next]
+                break
+            }
+            next++
         }
+        val roadBearing = if (aheadM - drawnAlongM > 0.1) {
+            Geo.bearing(point, Geo.pointAt(shape, cumulative, aheadM))
+        } else Geo.bearing(shape[bestIndex], shape[bestIndex + 1])
         snapped = true
-        return Display(snappedPoint, true, roadBearing)
+        return Display(point, true, roadBearing, drawnAlongM)
     }
 
     fun reset() {
@@ -110,7 +123,6 @@ class RouteSnap {
         /** Route searched around the last match: enough for one GPS gap and the dead-reckoned frames. */
         const val LOOK_BEHIND_M = 50.0
         const val LOOK_AHEAD_M = 150.0
-        const val HEADING_LOOKAHEAD_M = 35.0
         const val MAX_ANGLE_DEG = 60.0
         const val MIN_HEADING_SPEED_MPS = 2.5
     }

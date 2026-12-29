@@ -24,7 +24,7 @@ Ayrıntılar için başlıklara dokun.
 <details>
 <summary><b>Gösterge ve sürüş</b></summary>
 
-- GPS hız göstergesi, saat, pil ve telefon sıcaklığı; gündüz/gece teması (ortam ışığına göre otomatik). Gösterilen hız GPS gürültüsünü yumuşatır ve imkânsız sıçramaları bir kez tutar; sinyal kesilince son değer kısa süre kalır, sonra uydurma 0 yerine `--` ve "GPS sinyali kayıp" görünür. Kaza algılama, yolculuk kaydı ve limit uyarısı ham GPS hızını kullanır
+- GPS hız göstergesi, saat, pil ve telefon sıcaklığı ile ortam ışığına göre otomatik gündüz/gece teması. Kadran ve harita, normal hız artışlarını ölçüm aralığının en fazla %72’sine (en çok 720 ms) yayar. Hız düştüğünde, ilk ölçümde ve sinyal geri geldiğinde gösterge beklemez. Geçiş son geçerli hızı aşmaz. GPS filtresi gürültüyü azaltır ve imkânsız sıçramaları bir kez tutar. Sinyal kesilince son değer kısa süre kalır, sonra `--` ve "GPS sinyali kayıp" görünür. Kaza algılama, yolculuk kaydı ve limit uyarısı ham GPS hızını kullanır.
 - Hız kartından **Yolculuk geçmişi** açılır. GPS takibi ekran kapalıyken de konum almayı sürdürür. **Yolculukları kaydet** kapalıysa GPS takibi geçmişe kayıt eklemez.
 - Kayıt açıkken en az 8 km/sa hızda art arda üç GPS ölçümü kaydı başlatır. Bir yolculuğun geçmişte kalması için en az 300 m yol ve 60 saniye hareket gerekir. Sonuç kartı toplam süreyi, hareket süresini ve mesafeyi ya da kaydın elenme nedenini gösterir. Geçmiş boşsa haftalık ve aylık toplamlar gizlenir.
 - **Ayarlar → Genel → Park yerim** güncel hassas GPS konumunu yalnız kullanıcı kaydedince saklar. Tek noktayı güncelleyebilir, silebilir veya park hâlinde **Araca rota** ile dönüş rotası isteyebilirsin. Bu işlem park yerini son hedeflere eklemez. Rota istediğinde koordinatlar rota hizmetine gider.
@@ -43,6 +43,8 @@ Ayrıntılar için başlıklara dokun.
 
 - Gömülü harita ve sesli yönlendirme: MapLibre + OpenStreetMap (OpenFreeMap), Nominatim arama, Valhalla `auto` rotası, rota dışına çıkınca yeniden hesaplama. Tam ekran harita telefonun ekran yenileme hızında (90/120 Hz) çizilir; yalnızca ısınma koruması açıkken kısılır
 - Anonslar üç kademe: mesafeli uzak uyarı ("800 metre sonra sağa dön"), tam talimat, dönüşte kısa "şimdi"; uzun yolda "2 km devam". Mesaj ve hava uyarıları dönüş talimatını kesmez, sonra okunur. Rota isteği sürüş yönünü taşır (U dönüşüyle başlamaz). İnternet yokken yeniden hesaplama başarısız olursa bir kez söylenir, eski rota izlenir. Varış: rota sonu, hedefte durma veya kapalı otoparkta GPS kaybıyla; varış saati gerçek hıza uyum sağlar. Görüşmede talimat yerine titreşim, görüşme bitince talimat okunur.
+- Kavşakta beyaz kılavuz mavi rota üzerinde gidilecek kola doğru uzanır. Araç ilerledikçe arkada kalan yol griye döner. Takip kamerası yolun yönüne göre döner ve sürüşte konum oku ekranın üstünü gösterir.
+- Son hedefte **Tamam** varış özetini kapatır. Ara durakta veya etkin yönlendirmede **Bitir** için onay gerekir.
 - Rota seçenekleri: otoyolsuz ve ücretsiz yol, seçim hatırlanır
 - Kayıtlı yerler: Ev, İş ve favoriler; büyük karolarla tek dokunuşla rota, dashboard'da "Eve git"
 - Yakındaki benzinliklerde kuş uçuşu mesafe gösterilir. İstasyon seçince rota önizlemesinin üst bölümünde yol mesafesi, süre ve tahmini varış görünür. Yönlendirme sırasında durduğunda bir istasyonu ara durak yapabilir ve oraya varınca **Yola devam** ile asıl hedefine dönebilirsin.

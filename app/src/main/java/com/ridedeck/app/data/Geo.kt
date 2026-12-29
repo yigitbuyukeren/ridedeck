@@ -106,19 +106,41 @@ object Geo {
         return (shape.subList(0, i + 1) + at) to (listOf(at) + shape.subList(i + 1, shape.size))
     }
 
-    /** The part of [shape] from [beforeM] metres before shape[[center]] to [afterM] metres after it (for the turn highlight). */
+    /** Clip both legs in metres, even when the closest adjacent vertex is beyond the requested span. */
     fun slice(shape: List<GeoPoint>, cumulative: DoubleArray, center: Int, beforeM: Double, afterM: Double): List<GeoPoint> {
         if (shape.size < 2) return shape
-        val c = center.coerceIn(0, shape.lastIndex)
-        val from = cumulative[c] - beforeM
-        val to = cumulative[c] + afterM
-        val out = ArrayList<GeoPoint>()
-        for (i in shape.indices) if (cumulative[i] in from..to) out += shape[i]
-        if (out.size < 2) {
-            val a = (c - 1).coerceAtLeast(0)
-            val b = (c + 1).coerceAtMost(shape.lastIndex)
-            return shape.subList(a, b + 1)
+        if (cumulative.size != shape.size) return emptyList()
+        val at = cumulative[center.coerceIn(shape.indices)]
+        return clip(shape, cumulative, at - beforeM.coerceAtLeast(0.0), at + afterM.coerceAtLeast(0.0))
+    }
+
+    /** Index at or immediately before a clamped distance on a non-empty cumulative distance table. */
+    internal fun vertexAt(cumulative: DoubleArray, metres: Double): Int {
+        val index = cumulative.binarySearch(metres)
+        return if (index >= 0) index else (-index - 2).coerceAtLeast(0)
+    }
+
+    internal fun pointAt(shape: List<GeoPoint>, cumulative: DoubleArray, metres: Double): GeoPoint {
+        val i = vertexAt(cumulative, metres)
+        val a = shape[i]
+        if (i == shape.lastIndex || metres <= cumulative[i]) return a
+        val b = shape[i + 1]
+        val t = (metres - cumulative[i]) / (cumulative[i + 1] - cumulative[i])
+        return GeoPoint(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
+    }
+
+    internal fun clip(shape: List<GeoPoint>, cumulative: DoubleArray, fromM: Double, toM: Double): List<GeoPoint> {
+        if (shape.isEmpty() || cumulative.size != shape.size || !fromM.isFinite() || !toM.isFinite() || toM < fromM) {
+            return emptyList()
         }
+        val out = arrayListOf(pointAt(shape, cumulative, fromM))
+        var i = vertexAt(cumulative, fromM) + 1
+        while (i < shape.size && cumulative[i] < toM) {
+            if (shape[i] != out.last()) out += shape[i]
+            i++
+        }
+        val end = pointAt(shape, cumulative, toM)
+        if (end != out.last()) out += end
         return out
     }
 

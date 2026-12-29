@@ -888,7 +888,16 @@ class NavigationController(
         }
     }
 
-    fun stopNavigation() {
+    /** Acknowledge only the completed final leg. A stale UI click must never end a new ride. */
+    fun dismissArrival() {
+        val state = _ui.value
+        if (!state.arrived || state.navigating || state.finalDestination != null) return
+        clearNavigation(NavigationTermination.ARRIVED)
+    }
+
+    fun stopNavigation() = clearNavigation(NavigationTermination.USER_CANCELLED)
+
+    private fun clearNavigation(termination: NavigationTermination) {
         userRouteChoices++
         onUserRouteChoice(RouteChoiceReason.STOP)
         stopCachedEligibility()
@@ -907,7 +916,7 @@ class NavigationController(
         lastRemainingM = Double.MAX_VALUE
         stillRemainingM = Double.MAX_VALUE
         routeComputedAtMs = 0L
-        _ui.value = NavUi(termination = NavigationTermination.USER_CANCELLED)
+        _ui.value = NavUi(termination = termination)
         _fuel.value = FuelUi()
     }
 

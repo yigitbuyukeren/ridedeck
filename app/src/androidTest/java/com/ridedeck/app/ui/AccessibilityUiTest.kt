@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -159,6 +160,30 @@ class AccessibilityUiTest {
             context.getString(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit),
         )
         compose.onNodeWithContentDescription(expected).assertExists()
+    }
+
+    @Test fun mapSpeedFollowsTheRiseAndResetsImmediatelyOnBrakeOrSignalLoss() {
+        val speed = mutableStateOf<Int?>(40)
+        fun label(kmh: Int?) = context.getString(
+            R.string.speed_readout_desc,
+            kmh?.let { Units.speed(it).toString() } ?: "--",
+            context.getString(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit),
+        )
+        compose.setContent { DeckTheme { SpeedChip(speed.value, over = false, fixIntervalMs = 1000) } }
+        compose.onNodeWithContentDescription(label(40)).assertExists()
+        compose.mainClock.autoAdvance = false
+        fun update(target: Int?, millis: Long) {
+            compose.runOnUiThread { speed.value = target }
+            compose.mainClock.advanceTimeBy(millis)
+        }
+        update(45, 380)
+        compose.onNode(hasContentDescription(label(42)) or hasContentDescription(label(43))).assertExists()
+        update(32, 64)
+        compose.onNodeWithContentDescription(label(32)).assertExists()
+        update(null, 64)
+        compose.onNodeWithContentDescription(label(null)).assertExists()
+        update(38, 64)
+        compose.onNodeWithContentDescription(label(38)).assertExists()
     }
 
     @Test fun mapCreditOffersCopyrightAndFixTheMapWithoutALayoutJump() {

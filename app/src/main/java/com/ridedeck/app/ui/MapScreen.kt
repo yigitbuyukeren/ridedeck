@@ -30,6 +30,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.core.graphics.createBitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -143,10 +144,12 @@ import com.ridedeck.app.data.NavUi
 import com.ridedeck.app.data.NavigationController
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
+import com.ridedeck.app.data.RouteDrawing
 import com.ridedeck.app.data.RouteOptions
 import android.text.format.DateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import org.maplibre.android.MapLibre
@@ -193,9 +196,11 @@ internal fun styleUrl(isDay: Boolean) =
     "https://tiles.openfreemap.org/styles/" + if (isDay) "bright" else "dark"
 internal const val OVERVIEW_MS = 8_000L
 internal const val SRC_ROUTE = "route"
+private const val SRC_ROUTE_NEAR = "route-near"
 internal const val SRC_ROUTE_DONE = "route-done"
 internal const val SRC_ROUTE_ALT = "route-alt"
 internal const val SRC_TURN = "route-turn"
+private const val SRC_TURN_HEAD = "route-turn-head"
 internal const val SRC_DEST = "dest"
 internal const val SRC_ME = "me"
 internal const val SRC_FUEL = "fuel"
@@ -361,7 +366,7 @@ fun MapScreen(
         if (showLocationHelp && fuel.visible) nav.closeFuel()
     }
     // Ending an active ride is destructive and must not be one stray tap at speed.
-    var confirmStop by remember(sosActive) { mutableStateOf(false) }
+    var confirmStop by remember(sosActive, ui.arrived) { mutableStateOf(false) }
     val requestStop: () -> Unit = { confirmStop = true }
 
     // A hot phone gets a calmer map: fewer frames per second; otherwise use the display's rate.
@@ -426,27 +431,12 @@ fun MapScreen(
         }
     }
 
-    // Route line: grey behind the driver, blue ahead. The effect is keyed on the segment index only:
-    // progressFraction moves at GPS rate (1 Hz) and re-serialising the whole remaining route GeoJSON
-    // on the main thread for each fix is wasted work. The split can lag by at most one segment; the
-    // marker and chase camera keep using the precise fraction. A style/route change still redraws.
-    LaunchedEffect(styleReady, ui.route, ui.progressIndex) {
+    // Refresh the matched position even on a long straight segment. Only the nearby blue line moves.
+    val turnZoom = (camZoom * 4).roundToInt() / 4.0
+    LaunchedEffect(styleReady, ui.route, ui.progressIndex, ui.progressFraction, ui.navigating, ui.maneuverIndex, overview, turnZoom) {
         val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
-        showRoute(style, ui.route, ui.progressIndex, ui.progressFraction)
-    }
-
-    // The stretch around the next manoeuvre, drawn bright over the route so the turn reads at a glance.
-    LaunchedEffect(styleReady, ui.route, ui.navigating, ui.maneuverIndex) {
-        val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
-        val route = ui.route
-        val m = route?.maneuvers?.getOrNull(ui.maneuverIndex)
-        val src = style.getSourceAs<GeoJsonSource>(SRC_TURN)
-        if (!ui.navigating || route == null || m == null || m.type in 4..7 || m.type == 1) {
-            src?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
-        } else {
-            val part = Geo.slice(route.shape, route.cumulative, m.beginIndex, 60.0, 45.0)
-            src?.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(part.map { Point.fromLngLat(it.lon, it.lat) })))
-        }
+        val follow = ui.navigating && !overview
+        showRoute(style, ui.route, ui.progressIndex, ui.progressFraction, ui.maneuverIndex.takeIf { follow }, turnZoom, follow)
     }
 
     LaunchedEffect(styleReady, ui.choices, ui.route) {
@@ -617,7 +607,7 @@ fun MapScreen(
                     next = ui.finalDestination,
                     onContinue = { if (!locked) onContinueNavigation() },
                     locked = locked,
-                    onDone = requestStop,
+                    onDone = if (ui.finalDestination == null) nav::dismissArrival else requestStop,
                 )
                 ui.cachedRouteNeedsNetwork && ui.route == null -> CachedRouteNeedsNetworkNotice(onRetry = onRetryCachedNetwork.takeUnless { locked })
                 addingStop && ui.route != null && !ui.navigating -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -700,7 +690,7 @@ fun MapScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (speedLimit != null) SpeedLimitSign(speedLimit, size = 64.dp)
-                SpeedChip(speedShown, over = SpeedLimitMath.isOver(speedKmh, speedLimit))
+                SpeedChip(speedShown, SpeedLimitMath.isOver(speedKmh, speedLimit), lowPower, me.fixIntervalMs)
             }
         } else {
             Row(
@@ -710,7 +700,7 @@ fun MapScreen(
             ) {
                 if (roadEvent != null && ui.navigating && roadEventSpot(available) == RoadEventSpot.BESIDE_SPEED) RoadAheadChip(roadEvent)
                 if (speedLimit != null) SpeedLimitSign(speedLimit, size = 64.dp)
-                SpeedChip(speedShown, over = SpeedLimitMath.isOver(speedKmh, speedLimit))
+                SpeedChip(speedShown, SpeedLimitMath.isOver(speedKmh, speedLimit), lowPower, me.fixIntervalMs)
             }
         }
 
@@ -760,20 +750,71 @@ private fun routeFraming(bounds: LatLngBounds, available: Dp, density: Density):
     CameraUpdateFactory.newLatLngBounds(bounds, 0.0, 0.0, (mapPanelWidth(available) + 16.dp).roundToPx(), edge, right.roundToPx(), edge)
 }
 
-/** Draws [route] in two parts: the stretch already ridden in grey, the rest ahead in blue. */
-internal fun showRoute(style: Style, route: Route?, progressIndex: Int, progressFraction: Double) {
-    val ahead = style.getSourceAs<GeoJsonSource>(SRC_ROUTE)
-    val done = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_DONE)
+// Main thread only. The mini map and full map own independent drawings, discarded with their styles.
+private val routeDrawings = WeakHashMap<Style, RouteDrawing>()
+
+internal fun showRoute(
+    style: Style, route: Route?, progressIndex: Int, progressFraction: Double,
+    maneuverIndex: Int? = null, zoom: Double = 15.5, follow: Boolean = true,
+) {
     if (route == null || route.shape.size < 2) {
-        ahead?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
-        done?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        routeDrawings.remove(style)
+        listOf(SRC_ROUTE, SRC_ROUTE_NEAR, SRC_ROUTE_DONE, SRC_TURN, SRC_TURN_HEAD).forEach { style.clearRouteSource(it) }
         return
     }
-    val (behind, front) = Geo.splitRoute(route.shape, progressIndex, progressFraction)
-    fun line(points: List<GeoPoint>) = Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) }))
-    ahead?.setGeoJson(line(front))
-    if (behind.size >= 2) done?.setGeoJson(line(behind))
-    else done?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+    val drawing = routeDrawings[style]?.takeIf { it.route === route } ?: RouteDrawing(route).also {
+        routeDrawings[style] = it
+        style.routeLine(SRC_ROUTE_DONE, route.shape)
+        style.clearRouteSource(SRC_TURN)
+        style.clearRouteSource(SRC_TURN_HEAD)
+    }
+    style.applyDrawing(drawing.match(progressIndex, progressFraction, maneuverIndex, zoom, SystemClock.elapsedRealtime(), follow))
+}
+
+internal fun updateDrawnProgress(style: Style, route: Route, alongM: Double) {
+    val drawing = routeDrawings[style]?.takeIf { it.route === route } ?: return
+    style.applyDrawing(drawing.marker(alongM, SystemClock.elapsedRealtime()))
+}
+
+private fun Style.clearRouteSource(id: String) {
+    getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+}
+
+private fun Style.routeLine(id: String, points: List<GeoPoint>) {
+    if (points.size < 2) return clearRouteSource(id)
+    getSourceAs<GeoJsonSource>(id)?.setGeoJson(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) }))
+}
+
+private fun Style.applyDrawing(changes: RouteDrawing.Changes) {
+    changes.far?.let { routeLine(SRC_ROUTE, it) }
+    changes.near?.let { routeLine(SRC_ROUTE_NEAR, it) }
+    if (!changes.turnChanged) return
+    val turn = changes.turn
+    if (turn == null) {
+        clearRouteSource(SRC_TURN)
+        clearRouteSource(SRC_TURN_HEAD)
+        return
+    }
+    routeLine(SRC_TURN, turn.stripe)
+    if (!changes.headChanged) return
+    val head = turn.stripe.last()
+    getSourceAs<GeoJsonSource>(SRC_TURN_HEAD)?.setGeoJson(
+        Feature.fromGeometry(Point.fromLngLat(head.lon, head.lat)).also { it.addNumberProperty("bearing", turn.bearing) }
+    )
+}
+
+/** Draw at 4x so MapLibre gets an antialiased 10-by-13 icon inside the blue 13-pixel route. */
+private fun turnHeadBitmap(): Bitmap {
+    val bitmap = createBitmap(48, 56).apply { density = 640 }
+    val path = Path().apply {
+        moveTo(24f, 2f)
+        lineTo(44f, 54f)
+        lineTo(24f, 44f)
+        lineTo(4f, 54f)
+        close()
+    }
+    Canvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+    return bitmap
 }
 
 /** Draws the previewed alternatives (all but the chosen one) as thin grey lines under the route. */
@@ -826,25 +867,38 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
         )
     )
     style.addSource(GeoJsonSource(SRC_ROUTE))
-    style.addLayer(
-        LineLayer("route-casing", SRC_ROUTE).withProperties(
-            lineColor("#06306B"), lineWidth(13f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+    style.addSource(GeoJsonSource(SRC_ROUTE_NEAR))
+    // Both casings go underneath both fills to avoid a dark seam at the shared vertex.
+    for (source in listOf(SRC_ROUTE, SRC_ROUTE_NEAR)) {
+        style.addLayer(
+            LineLayer("$source-casing", source).withProperties(
+                lineColor("#06306B"), lineWidth(17f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            )
         )
-    )
-    style.addLayer(
-        LineLayer("route-line", SRC_ROUTE).withProperties(
-            lineColor("#0A84FF"), lineWidth(9f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+    }
+    for (source in listOf(SRC_ROUTE, SRC_ROUTE_NEAR)) {
+        style.addLayer(
+            LineLayer("$source-line", source).withProperties(
+                lineColor("#0A84FF"), lineWidth(13f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+            )
         )
-    )
+    }
     style.addSource(GeoJsonSource(SRC_TURN))
     style.addLayer(
-        LineLayer("route-turn-casing", SRC_TURN).withProperties(
-            lineColor("#0A2A5E"), lineWidth(16f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        LineLayer("route-turn-line", SRC_TURN).withProperties(
+            lineColor("#FFFFFF"), lineWidth(3.5f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
         )
     )
+    style.addSource(GeoJsonSource(SRC_TURN_HEAD))
+    style.addImage(SRC_TURN_HEAD, turnHeadBitmap())
     style.addLayer(
-        LineLayer("route-turn-line", SRC_TURN).withProperties(
-            lineColor("#FFFFFF"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        SymbolLayer("route-turn-arrow", SRC_TURN_HEAD).withProperties(
+            iconImage(SRC_TURN_HEAD),
+            iconRotate(get("bearing")),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
         )
     )
     style.addSource(GeoJsonSource(SRC_DEST))
@@ -869,7 +923,7 @@ internal fun addMapLayers(style: Style, isDay: Boolean = true) {
                 org.maplibre.android.style.expressions.Expression.toNumber(get("bearing")),
                 org.maplibre.android.style.expressions.Expression.literal(0f),
             )),
-            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
@@ -2089,8 +2143,9 @@ private fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
 }
 
 @Composable
-internal fun SpeedChip(shown: Int?, over: Boolean) {
-    val value = if (shown != null) Units.speed(shown).toString() else "--"
+internal fun SpeedChip(shown: Int?, over: Boolean, lowPower: Boolean = false, fixIntervalMs: Int? = null) {
+    val digit = rememberSpeedDigit(shown, lowPower, fixIntervalMs)
+    val value = if (digit != null) Units.speed(digit).toString() else "--"
     val unit = stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit)
     val description = stringResource(R.string.speed_readout_desc, value, unit)
     val overState = stringResource(R.string.speed_over_state)
