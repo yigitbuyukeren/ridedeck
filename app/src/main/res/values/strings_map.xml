@@ -10,6 +10,8 @@
     <string name="map_station_distance">Straight-line distance</string>
     <string name="map_detour_hint">Select a station to estimate the extra time and distance.</string>
     <string name="route_current_slowdown">Slower pace · +%1$s in ETA</string>
+    <string name="route_history_eta_included">Includes your route history (+%1$s)</string>
+    <string name="route_history_eta_chip">Route history · +%1$s in ETA</string>
     <string name="route_compare_history">Compare with saved drives</string>
     <string name="route_history_busy">Comparing on this device…</string>
     <string name="route_history_insufficient">Not enough history. At least 3 days of driving the same way around this time are needed.</string>

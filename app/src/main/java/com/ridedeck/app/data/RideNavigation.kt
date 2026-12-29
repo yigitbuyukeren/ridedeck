@@ -92,6 +92,7 @@ class RideNavigation(
             retryContext = null
             startupInvalidation.onRouteChoice(reason)
         },
+        routeHistoryEta = { route, now -> tracking.trips.estimateRouteSpeed(route, now) },
     )
     private val lifecycle = NavigationRideLifecycle(scope, nav, tracking.session) { guiding ->
         tracking.navigating = guiding

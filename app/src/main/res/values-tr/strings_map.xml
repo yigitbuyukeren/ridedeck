@@ -10,6 +10,8 @@
     <string name="map_station_distance">Kuş uçuşu mesafe</string>
     <string name="map_detour_hint">Ek süre ve mesafeyi hesaplamak için bir istasyon seç.</string>
     <string name="route_current_slowdown">Yavaşladın · Süreye +%1$s eklendi</string>
+    <string name="route_history_eta_included">Geçmiş hızların dahil (+%1$s)</string>
+    <string name="route_history_eta_chip">Geçmiş hızların · Süreye +%1$s eklendi</string>
     <string name="route_compare_history">Kayıtlı sürüşlerle karşılaştır</string>
     <string name="route_history_busy">Cihazdaki sürüşler karşılaştırılıyor…</string>
     <string name="route_history_insufficient">Geçmiş yetersiz. Benzer saatlerde aynı yönde en az 3 farklı günde sürüş gerekiyor.</string>

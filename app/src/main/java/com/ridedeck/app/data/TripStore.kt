@@ -18,6 +18,18 @@ interface TripStorage {
     fun lastPointTime(tripId: Long): Long
     fun delete(tripId: Long)
     fun deleteAll()
+    fun saveSpeedSamples(samples: List<SpeedSample>) {}
+    fun speedSamples(
+        weekend: Boolean,
+        slots: IntArray,
+        minLat: Int,
+        maxLat: Int,
+        minLon: Int,
+        maxLon: Int,
+        minDayEpoch: Long,
+    ): List<SpeedSample> = emptyList()
+    fun hasSpeedMemory(): Boolean = false
+    fun pruneSpeedMemory(minDayEpoch: Long) {}
 }
 
 /** Trips and their GPS points in a small local SQLite database. Nothing leaves the device. */
@@ -50,6 +62,7 @@ class TripStore(context: Context) :
         )
         db.execSQL("CREATE INDEX points_trip ON points (trip_id, t)")
         db.execSQL(CREATE_TRIPS_INDEX)
+        createSpeedMemorySchema(db)
     }
 
     /**
@@ -63,6 +76,16 @@ class TripStore(context: Context) :
             // v2: index for the list and unfinished-trip queries.
             db.execSQL(CREATE_TRIPS_INDEX)
         }
+        if (oldVersion < 3) {
+            // v3: persistent per-cell road speed memory for automatic route ETA learning.
+            createSpeedMemorySchema(db)
+        }
+    }
+
+    private fun createSpeedMemorySchema(db: SQLiteDatabase) {
+        db.execSQL(CREATE_SPEED_MEMORY_TABLE)
+        db.execSQL(CREATE_SPEED_MEMORY_TRIP_INDEX)
+        db.execSQL(CREATE_SPEED_MEMORY_LOOKUP_INDEX)
     }
 
     /**
@@ -168,12 +191,14 @@ class TripStore(context: Context) :
     }
 
     override fun delete(tripId: Long) = transaction {
+        writableDatabase.delete("speed_memory", "trip_id = ?", arrayOf(tripId.toString()))
         writableDatabase.delete("points", "trip_id = ?", arrayOf(tripId.toString()))
         writableDatabase.delete("trips", "id = ?", arrayOf(tripId.toString()))
     }
 
     override fun deleteAll() {
         transaction {
+            writableDatabase.delete("speed_memory", null, null)
             writableDatabase.delete("points", null, null)
             writableDatabase.delete("trips", null, null)
         }
@@ -184,17 +209,115 @@ class TripStore(context: Context) :
         }
     }
 
+    override fun saveSpeedSamples(samples: List<SpeedSample>) {
+        if (samples.isEmpty()) return
+        transaction {
+            for (s in samples) {
+                writableDatabase.insertWithOnConflict(
+                    "speed_memory",
+                    null,
+                    ContentValues().apply {
+                        put("cell_lat", s.cellLat)
+                        put("cell_lon", s.cellLon)
+                        put("dir", s.dir)
+                        put("weekend", if (s.weekend) 1 else 0)
+                        put("slot", s.slot)
+                        put("day_epoch", s.dayEpoch)
+                        put("trip_id", s.tripId)
+                        put("speed_mps", s.speedMps)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        }
+    }
+
+    override fun speedSamples(
+        weekend: Boolean,
+        slots: IntArray,
+        minLat: Int,
+        maxLat: Int,
+        minLon: Int,
+        maxLon: Int,
+        minDayEpoch: Long,
+    ): List<SpeedSample> {
+        if (slots.isEmpty()) return emptyList()
+        val placeholders = slots.joinToString(",") { "?" }
+        val args = buildList {
+            add(if (weekend) "1" else "0")
+            slots.forEach { add(it.toString()) }
+            add(minLat.toString())
+            add(maxLat.toString())
+            add(minLon.toString())
+            add(maxLon.toString())
+            add(minDayEpoch.toString())
+        }.toTypedArray()
+        return readableDatabase.query(
+            "speed_memory",
+            null,
+            "weekend = ? AND slot IN ($placeholders) AND cell_lat BETWEEN ? AND ? AND cell_lon BETWEEN ? AND ? AND day_epoch >= ?",
+            args,
+            null,
+            null,
+            null,
+        ).use { c ->
+            buildList {
+                val iLat = c.getColumnIndexOrThrow("cell_lat")
+                val iLon = c.getColumnIndexOrThrow("cell_lon")
+                val iDir = c.getColumnIndexOrThrow("dir")
+                val iWk = c.getColumnIndexOrThrow("weekend")
+                val iSlot = c.getColumnIndexOrThrow("slot")
+                val iDay = c.getColumnIndexOrThrow("day_epoch")
+                val iTrip = c.getColumnIndexOrThrow("trip_id")
+                val iSpd = c.getColumnIndexOrThrow("speed_mps")
+                while (c.moveToNext()) {
+                    add(
+                        SpeedSample(
+                            cellLat = c.getInt(iLat),
+                            cellLon = c.getInt(iLon),
+                            dir = c.getInt(iDir),
+                            weekend = c.getInt(iWk) != 0,
+                            slot = c.getInt(iSlot),
+                            dayEpoch = c.getLong(iDay),
+                            tripId = c.getLong(iTrip),
+                            speedMps = c.getDouble(iSpd),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override fun hasSpeedMemory(): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM speed_memory LIMIT 1", null
+    ).use { it.moveToFirst() }
+
+    override fun pruneSpeedMemory(minDayEpoch: Long) = transaction {
+        writableDatabase.delete("speed_memory", "day_epoch < ?", arrayOf(minDayEpoch.toString()))
+    }
+
     companion object {
         const val DATABASE_NAME = "trips.db"
 
         /**
-         * v1: trips + points. v2: the `trips_ended_started` lookup index. A user database is
-         * upgraded in place by [onUpgrade]; a fresh database gets the latest schema from [onCreate].
+         * v1: trips + points. v2: the `trips_ended_started` lookup index. v3: `speed_memory`
+         * per-cell learned road speeds. A user database is upgraded in place by [onUpgrade];
+         * a fresh database gets the latest schema from [onCreate].
          */
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
 
         private const val CREATE_TRIPS_INDEX =
             "CREATE INDEX IF NOT EXISTS trips_ended_started ON trips (ended_at, started_at)"
+        private const val CREATE_SPEED_MEMORY_TABLE =
+            "CREATE TABLE IF NOT EXISTS speed_memory (" +
+                "cell_lat INTEGER NOT NULL, cell_lon INTEGER NOT NULL, dir INTEGER NOT NULL, " +
+                "weekend INTEGER NOT NULL, slot INTEGER NOT NULL, day_epoch INTEGER NOT NULL, " +
+                "trip_id INTEGER NOT NULL, speed_mps REAL NOT NULL, " +
+                "PRIMARY KEY (cell_lat, cell_lon, dir, weekend, slot, day_epoch))"
+        private const val CREATE_SPEED_MEMORY_TRIP_INDEX =
+            "CREATE INDEX IF NOT EXISTS speed_memory_trip ON speed_memory (trip_id)"
+        private const val CREATE_SPEED_MEMORY_LOOKUP_INDEX =
+            "CREATE INDEX IF NOT EXISTS speed_memory_lookup ON speed_memory (weekend, slot, cell_lat, cell_lon)"
     }
 }
 

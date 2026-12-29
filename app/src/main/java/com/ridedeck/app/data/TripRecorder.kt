@@ -52,7 +52,12 @@ class TripRecorder(
     init {
         scope.launch {
             val ready = mutex.withLock {
-                storageAction { withContext(io) { store.unfinishedIds().forEach { finish(it, store.lastPointTime(it)) } } }
+                storageAction {
+                    withContext(io) {
+                        store.unfinishedIds().forEach { finish(it, store.lastPointTime(it)) }
+                        backfillSpeedMemory()
+                    }
+                }
             }
             if (!ready) return@launch
             version.value++
@@ -142,7 +147,36 @@ class TripRecorder(
         }
         val end = maxOf(endedAt, started + 1)
         store.finishTrip(id, end, stats)
+        recordSpeedMemory(id, points)
         return TripOutcome.Saved(Trip(id, started, end, stats))
+    }
+
+    /** Backfills speed memory once after upgrading an existing database that already holds finished trips. */
+    private fun backfillSpeedMemory() {
+        runCatching {
+            if (store.hasSpeedMemory()) return
+            val existing = store.trips()
+            if (existing.isEmpty()) return
+            val cutoffMs = System.currentTimeMillis() - SpeedMemory.RETENTION_DAYS * 86_400_000L
+            for (trip in existing) {
+                if (trip.endedAt < cutoffMs) continue
+                val pts = store.points(trip.id)
+                val samples = SpeedMemory.extract(trip.id, pts)
+                if (samples.isNotEmpty()) store.saveSpeedSamples(samples)
+            }
+        }
+    }
+
+    /** Never turns a speed-memory write issue into a trip-recording failure. */
+    private fun recordSpeedMemory(tripId: Long, points: List<TripPoint>) {
+        runCatching {
+            val samples = SpeedMemory.extract(tripId, points)
+            if (samples.isNotEmpty()) {
+                store.saveSpeedSamples(samples)
+                val minDay = java.time.LocalDate.now().toEpochDay() - SpeedMemory.RETENTION_DAYS
+                store.pruneSpeedMemory(minDay)
+            }
+        }
     }
 
     /** Returns true only when the storage delete completed; failures keep the stored ride. */
@@ -180,6 +214,14 @@ class TripRecorder(
     internal suspend fun compareHistory(route: Route): RouteHistory? = withContext(Dispatchers.IO) {
         compareRouteHistory(route, store.trips(), store::points, System.currentTimeMillis())
     }
+
+    // Fast indexed lookup against persistent speed memory; never blocks trip recording or throws.
+    internal suspend fun estimateRouteSpeed(route: Route, nowMs: Long = System.currentTimeMillis()): RouteSpeedProfile? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                SpeedMemory.estimate(route, nowMs, store::speedSamples)
+            }.getOrNull()
+        }
 
     suspend fun trips(): List<Trip> = mutex.withLock {
         var result = emptyList<Trip>()

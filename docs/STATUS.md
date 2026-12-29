@@ -12,6 +12,12 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Kalıcı kişisel güzergâh hafızası ve otomatik ETA (henüz yayımlanmadı)
+
+- **Kalıcı hız hafızası** · `trips.db` v3 (`speed_memory`) tablosu tamamlanan sürüşlerden yönlü yol hücresi hızlarını cihaz içinde saklar (son 90 gün), mevcut geçmişi açılışta geriye dönük doldurur ve sürüş/geçmiş silindiğinde temizler.
+- **Otomatik ETA** · Rota önizlemesi, alternatif seçimi, sürüş başlangıcı ve yeniden rota sırasında tüm rota (200 km’ye kadar) için en az 3 farklı günden eşleşen gecikme otomatik hesaplanıp önizleme ve sürüş varış süresine yansıtılır; canlı yavaşlama penceresiyle çift sayılmaz ve sıkışık kesim geçildikçe azalır.
+- **Doğrulama** · 977 debug JVM testi, Lint (0 hata) ve Android API 35 emülatöründe 7 navigasyon paneli testi geçti. Gerçek sürüş doğrulaması ve mağaza yayını yapılmadı.
+
 ## 2026-12-29 — Trafik ve varış tahmini (henüz yayımlanmadı)
 
 - **Sürüş** · Güncel ilerleme, geçilen kesimin planlanan süresiyle karşılaştırılıyor. Son 60–90 hareket saniyesi tahmini en fazla beş dakikalık bölümde etkiliyor. Ek süre üç dakikayla sınırlı.

@@ -22,6 +22,7 @@ import com.ridedeck.app.data.RideFailure
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
+import com.ridedeck.app.data.RouteSpeedProfile
 import com.ridedeck.app.data.Routing
 import com.ridedeck.app.data.Speaker
 import com.ridedeck.app.ui.afterRidePermissions
@@ -1980,5 +1981,31 @@ class NavigationControllerTest {
         assertEquals(RidePhase.IDLE, ride.state.value.phase)
         assertEquals(NavigationTermination.LOCATION_PERMISSION_REVOKED, nav.ui.value.termination)
         assertFalse(keepsRideAlive)
+    }
+
+    @Test fun automaticRouteHistoryAdjustsPreviewAndGuidanceEtaWithoutDoubleCounting() {
+        val profile = RouteSpeedProfile(
+            stepM = 200.0,
+            cumulativeExtraS = doubleArrayOf(0.0, 0.0, 0.0, 60.0, 120.0, 180.0, 180.0, 180.0, 180.0, 180.0, 180.0),
+            matchedDays = 4,
+            matchedSections = 3,
+        )
+        nav.shutdown()
+        nav = NavigationController(
+            text, scope, location, speaker, routing, fuel,
+            nowMs = { clock },
+            routeHistoryEta = { _, _ -> profile },
+        )
+        nav.selectPlace(dest)
+        assertEquals(180, nav.ui.value.historyDelayS)
+
+        nav.startNavigation()
+        val plannedStart = nav.ui.value.route!!.durationS.toInt()
+        assertEquals(plannedStart + 180, nav.ui.value.remainingS)
+        assertEquals(180, nav.ui.value.historyDelayS)
+
+        // Drive past the congested 600–1000 m stretch; historical delay drops cleanly to 0.
+        drive(12)
+        assertEquals(0, nav.ui.value.historyDelayS)
     }
 }

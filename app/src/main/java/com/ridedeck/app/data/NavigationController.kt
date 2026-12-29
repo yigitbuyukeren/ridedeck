@@ -51,6 +51,8 @@ data class NavUi(
     /** Extra time already included in the ETA, based solely on the current matched drive. */
     val slowdownS: Int = 0,
     val slowdownFixMs: Long = 0L,
+    /** Recurring personal road-memory delay currently included in the preview or guidance ETA. */
+    val historyDelayS: Int = 0,
     val arrived: Boolean = false,
     val maneuverIndex: Int = 0,
     /** Matched position on [route]: segment index and fraction along it; the map greys out what lies behind. */
@@ -144,11 +146,14 @@ class NavigationController(
     private val offlineAreas: StateFlow<List<OfflineArea>> = MutableStateFlow<List<OfflineArea>>(emptyList()),
     /** Screen-scoped origin for explicit searches, previews and foreground Start. Never a motion sample. */
     private val mapFallback: () -> MapFallback? = { null },
+    /** Optional on-device speed memory estimator for automatic ETA adjustment along the full route. */
+    private val routeHistoryEta: suspend (Route, Long) -> RouteSpeedProfile? = { _, _ -> null },
 ) {
     private val _options = MutableStateFlow(initialOptions)
     val options: StateFlow<RouteOptions> = _options
     private var routeJob: Job? = null
     private var choicesJob: Job? = null
+    private var historyJob: Job? = null
     private var reverseJob: Job? = null
     private var cachedEligibilityJob: Job? = null
     private var cachedCoverageJob: Job? = null
@@ -201,6 +206,8 @@ class NavigationController(
     /** Stops the driver actually came close to (index into `route.stopIndices`). */
     private val visitedStops = HashSet<Int>()
     private val eta = EtaEstimator()
+    private var routeSpeedProfile: RouteSpeedProfile? = null
+    private var routeSpeedRoute: Route? = null
     /** The manoeuvre whose instruction a call swallowed; read once the call ends, if it is still ahead. */
     private var missedPrompt = -1
 
@@ -626,7 +633,8 @@ class NavigationController(
             onSuccess = { route ->
                 if (generation != routeGeneration) return@fold false
                 markRouteComputed()
-                _ui.update { it.copy(route = route, approximatePreview = origin.approximate, choices = emptyList(), loading = false, error = null) }
+                _ui.update { it.copy(route = route, approximatePreview = origin.approximate, choices = emptyList(), loading = false, error = null, historyDelayS = 0) }
+                loadRouteHistory(route, generation)
                 loadChoices(generation, from, place.point, route)
                 true
             },
@@ -743,7 +751,8 @@ class NavigationController(
             }
             markRouteComputed()
             _ui.update { it.copy(route = route, approximatePreview = origin.approximate, loading = false, rerouting = false, error = null, canRefreshPreview = false,
-                progressIndex = 0, progressFraction = 0.0) }
+                progressIndex = 0, progressFraction = 0.0, historyDelayS = 0) }
+            loadRouteHistory(route, generation)
         }
     }
 
@@ -754,7 +763,8 @@ class NavigationController(
         val picked = state.choices.getOrNull(index) ?: return
         userRouteChoices++
         onUserRouteChoice(RouteChoiceReason.ALTERNATIVE)
-        _ui.update { it.copy(route = picked) }
+        _ui.update { it.copy(route = picked, historyDelayS = 0) }
+        loadRouteHistory(picked, routeGeneration)
     }
 
     private fun invalidateRoute(): Long {
@@ -763,7 +773,86 @@ class NavigationController(
         routeJob = null
         choicesJob?.cancel()
         choicesJob = null
+        clearRouteHistory()
         return routeGeneration
+    }
+
+    private fun clearRouteHistory() {
+        historyJob?.cancel()
+        historyJob = null
+        routeSpeedProfile = null
+        routeSpeedRoute = null
+    }
+
+    private fun remainingWithHistory(
+        route: Route,
+        travelledM: Double,
+        plannedS: Double,
+        liveAdjustmentS: Int,
+    ): Pair<Int, Int> {
+        val profile = routeSpeedProfile?.takeIf { routeSpeedRoute === route }
+        val totalHistoryS = profile?.remainingExtraS(travelledM) ?: 0.0
+        if (profile == null || totalHistoryS < SpeedMemory.MIN_REPORTABLE_EXTRA_S) {
+            return (plannedS.toInt() + liveAdjustmentS).coerceAtLeast(0) to 0
+        }
+        val nearSpanM = if (plannedS > 0.0) {
+            (route.distanceM - travelledM).coerceAtLeast(0.0) * (minOf(300.0, plannedS) / plannedS)
+        } else 0.0
+        val nearHistoryS = profile.extraInSpanS(travelledM, travelledM + nearSpanM).toInt()
+        val farHistoryS = (totalHistoryS - nearHistoryS).toInt().coerceAtLeast(0)
+        // Avoid double-counting: live slowdown covers the next five minutes; learned history covers
+        // the rest of the route and never adds on top of an already-measured slowdown in that span.
+        val effectiveExtra = if (liveAdjustmentS > 0) {
+            maxOf(liveAdjustmentS, nearHistoryS) + farHistoryS
+        } else {
+            liveAdjustmentS + nearHistoryS + farHistoryS
+        }
+        return (plannedS.toInt() + effectiveExtra).coerceAtLeast(0) to totalHistoryS.toInt()
+    }
+
+    private fun loadRouteHistory(route: Route, generation: Long) {
+        if (routeSpeedRoute === route && routeSpeedProfile != null) {
+            applyLoadedHistory(route)
+            return
+        }
+        clearRouteHistory()
+        routeSpeedRoute = route
+        _ui.update { if (it.route === route) it.copy(historyDelayS = 0) else it }
+        historyJob = scope.launch {
+            val profile = try {
+                routeHistoryEta(route, nowMs())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (generation != routeGeneration || _ui.value.route !== route || shutDown) return@launch
+            routeSpeedProfile = profile
+            routeSpeedRoute = route
+            applyLoadedHistory(route)
+        }
+    }
+
+    private fun applyLoadedHistory(route: Route) {
+        val state = _ui.value
+        if (state.route !== route) return
+        val travelled = if (state.navigating && !state.approximateGuidance && state.progressIndex in 0 until route.shape.lastIndex) {
+            route.cumulative[state.progressIndex] +
+                state.progressFraction * (route.cumulative[state.progressIndex + 1] - route.cumulative[state.progressIndex])
+        } else 0.0
+        val plannedS = route.remainingTimeS(travelled)
+        val liveAdj = if (state.navigating && !state.approximateGuidance) state.slowdownS else 0
+        val (remainingS, historyDelayS) = remainingWithHistory(route, travelled, plannedS, liveAdj)
+        _ui.update { current ->
+            if (current.route !== route) current
+            else current.copy(
+                historyDelayS = historyDelayS,
+                remainingS = if (current.navigating) remainingS else current.remainingS,
+                etaDrift = if (current.navigating && plannedS > 0.0) {
+                    kotlin.math.abs(remainingS - plannedS) > plannedS * 0.2
+                } else current.etaDrift,
+            )
+        }
     }
 
     /** Remembers when the route now on screen was computed, for the stale-route start check. */
@@ -797,7 +886,8 @@ class NavigationController(
             if (generation != routeGeneration) return@launch
             result?.onSuccess { route ->
                 markRouteComputed()
-                _ui.update { it.copy(route = route, approximatePreview = origin.approximate, choices = emptyList(), loading = false) }
+                _ui.update { it.copy(route = route, approximatePreview = origin.approximate, choices = emptyList(), loading = false, historyDelayS = 0) }
+                loadRouteHistory(route, generation)
                 loadChoices(generation, from, dest.point, route)
             }
                 ?.onFailure { _ui.update { s -> s.copy(loading = false, error = text(R.string.route_failed)) } }
@@ -850,12 +940,15 @@ class NavigationController(
                 rerouteSpoken = false
                 rerouteFailures = 0
                 resetArrivalProgress()
+                val (approxRemainingS, approxHistoryS) = remainingWithHistory(route, 0.0, route.durationS, 0)
                 _ui.update {
                     it.copy(navigating = true, approximateGuidance = true, choices = emptyList(),
                         error = null, termination = NavigationTermination.NONE, guidanceDegraded = false,
                         maneuverIndex = 0, progressIndex = 0, progressFraction = 0.0, distToNextM = 0,
-                        remainingM = route.distanceM.toInt(), remainingS = route.durationS.toInt())
+                        remainingM = route.distanceM.toInt(), remainingS = approxRemainingS,
+                        historyDelayS = approxHistoryS)
                 }
+                loadRouteHistory(route, routeGeneration)
                 watchLocation()
                 return
             }
@@ -897,7 +990,8 @@ class NavigationController(
         lastMatchAtMs = 0L
         val next = route.maneuvers.indexOfFirst { it.beginIndex > startIndex }.takeIf { it >= 0 } ?: route.maneuvers.lastIndex
         val remaining = (route.distanceM - route.cumulative[startIndex]).coerceAtLeast(0.0)
-        val remainingS = route.remainingTimeS(route.cumulative[startIndex]).toInt()
+        val startPlannedS = route.remainingTimeS(route.cumulative[startIndex])
+        val (remainingS, initialHistoryS) = remainingWithHistory(route, route.cumulative[startIndex], startPlannedS, 0)
         _ui.update {
             // Publish the new destination, geometry and guidance together. No intermediate preview or stopped ride.
             val trip = if (replacement == null) it else NavUi(query = replacement.name, destination = replacement, route = route)
@@ -907,9 +1001,11 @@ class NavigationController(
                 cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false,
                 progressIndex = startIndex, progressFraction = 0.0,
                 remainingM = remaining.toInt(), remainingS = remainingS,
-                etaDrift = false, slowdownS = 0, slowdownFixMs = 0L,
+                etaDrift = startPlannedS > 0.0 && kotlin.math.abs(remainingS - startPlannedS) > startPlannedS * 0.2,
+                slowdownS = 0, slowdownFixMs = 0L, historyDelayS = initialHistoryS,
                 termination = NavigationTermination.NONE)
         }
+        loadRouteHistory(route, routeGeneration)
         if (startIndex == 0) route.maneuvers.firstOrNull()?.let { first ->
             val post = first.postVerbal.takeIf { first.lengthM >= PromptSchedule.POST_MIN_M && route.maneuvers.size > 1 }.orEmpty()
             voice.speak(listOf(first.verbal, post).filter { it.isNotBlank() }.joinToString(" "), SpeechPriority.NAVIGATION)
@@ -1070,13 +1166,14 @@ class NavigationController(
         _ui.update {
             it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false, error = null,
                 stops = request.stopsAhead, stopsPassed = 0,
-                etaDrift = false, slowdownS = 0, slowdownFixMs = 0L,
+                etaDrift = false, slowdownS = 0, slowdownFixMs = 0L, historyDelayS = 0,
                 progressIndex = progressIndex, progressFraction = 0.0,
                 maneuverIndex = route.maneuvers.indexOfFirst { step -> step.beginIndex > progressIndex }
                     .takeIf { index -> index >= 0 } ?: route.maneuvers.lastIndex,
                 remainingM = (route.distanceM - route.cumulative[progressIndex]).coerceAtLeast(0.0).toInt(),
                 remainingS = route.remainingTimeS(route.cumulative[progressIndex]).toInt())
         }
+        loadRouteHistory(route, request.generation)
         lastNext = -1
         if (progressIndex == 0) route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
         return true
@@ -1310,6 +1407,7 @@ class NavigationController(
         // "Reached" only at the stop itself, not hundreds of metres before it.
         if (maneuver.isStop && distToNext <= ARRIVAL_M && spoken.add(next * 10 + 2)) voice.speak(text(R.string.stop_arrived), SpeechPriority.NAVIGATION)
 
+        val (remainingS, historyDelayS) = remainingWithHistory(route, travelled, plannedS, adjustment)
         _ui.update {
             it.copy(
                 maneuverIndex = next,
@@ -1322,10 +1420,11 @@ class NavigationController(
                 }),
                 distToNextM = distToNext.toInt(),
                 remainingM = remaining.toInt(),
-                remainingS = (plannedS.toInt() + adjustment).coerceAtLeast(0),
-                etaDrift = kotlin.math.abs(adjustment) > plannedS * 0.2,
+                remainingS = remainingS,
+                etaDrift = plannedS > 0.0 && kotlin.math.abs(remainingS - plannedS) > plannedS * 0.2,
                 slowdownS = adjustment.coerceAtLeast(0),
                 slowdownFixMs = if (adjustment > 0 && speedMps >= 0.6) fix.fixAtMs else 0L,
+                historyDelayS = historyDelayS,
             )
         }
     }
@@ -1407,7 +1506,8 @@ class NavigationController(
                     _ui.update { it.copy(route = route, stops = ahead, stopsPassed = 0, rerouting = false, guidanceDegraded = false,
                         error = null, progressIndex = 0, progressFraction = 0.0,
                         remainingM = route.distanceM.toInt(), remainingS = route.durationS.toInt(),
-                        etaDrift = false, slowdownS = 0, slowdownFixMs = 0L) }
+                        etaDrift = false, slowdownS = 0, slowdownFixMs = 0L, historyDelayS = 0) }
+                    loadRouteHistory(route, generation)
                     // Back online: say once that the route is current again.
                     if (wasDegraded) voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
                 }

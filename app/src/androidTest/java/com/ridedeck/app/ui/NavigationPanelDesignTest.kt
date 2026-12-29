@@ -120,13 +120,31 @@ class NavigationPanelDesignTest {
     @Test fun reroutingTakesPrecedenceOverTheLocalSlowdown() {
         val rerouting = mutableStateOf(false)
         render(320.dp, 180.dp) {
-            MapStatusChips(rerouting.value, false, null, true, slowdownS = 120)
+            MapStatusChips(rerouting.value, false, null, true, slowdownS = 120, historyDelayS = 180)
         }
         val delay = compose.onNode(hasText(formatDuration(compose.activity, 120), substring = true))
         delay.assertIsDisplayed()
         compose.runOnIdle { rerouting.value = true }
         delay.assertDoesNotExist()
         compose.onNodeWithTag("map-status-chip").assertIsDisplayed()
+    }
+
+    @Test fun previewAddsPersonalHistoryDelayToDurationAndShowsNotice() {
+        val route = Route(emptyList(), emptyList(), 9_000.0, 600.0)
+        render(356.dp, 440.dp) {
+            RouteCard(
+                ui = NavUi(
+                    route = route,
+                    destination = Place("Park", "", GeoPoint(41.0, 29.0)),
+                    historyDelayS = 240,
+                ),
+                options = RouteOptions(), onOptions = {}, canOpenExternal = false, saved = false,
+                onSave = {}, onStart = {}, onCancel = {}, onChoose = {},
+                onAddStop = {}, onRemoveStop = {},
+            )
+        }
+        compose.onNode(hasText(formatDuration(compose.activity, 840))).assertIsDisplayed()
+        compose.onNodeWithTag("map-history-eta-badge").assertIsDisplayed()
     }
 
     @Test fun previewChoicesPairDurationWithDistanceAndSwitchBothWays() {

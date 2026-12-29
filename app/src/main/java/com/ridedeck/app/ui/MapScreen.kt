@@ -588,6 +588,8 @@ fun MapScreen(
                     slowdownS = if (ui.turnByTurn && ui.slowdownS >= 60 && ui.slowdownFixMs == me.fixAtMs &&
                         ui.slowdownFixMs > 0 && roadEvent == null && !uncovered && locationIssue == null &&
                         me.hasFreshFix(rememberNowMs(1000).value, SystemClock.elapsedRealtime())) ui.slowdownS else 0,
+                    historyDelayS = if (ui.turnByTurn && ui.historyDelayS >= 60 && roadEvent == null &&
+                        !uncovered && locationIssue == null) ui.historyDelayS else 0,
                 )
                 if (uncovered) {
                     Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
@@ -1104,7 +1106,8 @@ internal fun RouteCard(
     val debuggable = remember { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
     var menuOpen by remember(locked) { mutableStateOf(false) }
     val now by rememberNowMs()
-    val eta = DateFormat.getTimeFormat(context).format(Date(now + route.durationS.toLong() * 1000))
+    val previewDurationS = route.durationS.toInt() + ui.historyDelayS
+    val eta = DateFormat.getTimeFormat(context).format(Date(now + previewDurationS.toLong() * 1000))
     GlassPanel(Modifier.fillMaxWidth().testTag("map-route-card")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           // Everything but Start / Cancel scrolls, so the primary actions stay reachable on a short screen.
@@ -1119,10 +1122,18 @@ internal fun RouteCard(
                     Text(stringResource(R.string.route_updating), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.Bottom) {
-                        Text(formatDuration(context, route.durationS.toInt()), fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = MapMint)
+                        Text(formatDuration(context, previewDurationS), fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = MapMint)
                         Text(
                             "${formatDistance(route.distanceM.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
                             fontSize = 17.sp, lineHeight = 26.sp, color = MapPanelText,
+                        )
+                    }
+                    if (ui.historyDelayS >= 60) {
+                        Text(
+                            stringResource(R.string.route_history_eta_included, formatDuration(context, ui.historyDelayS)),
+                            Modifier.testTag("map-history-eta-badge"),
+                            fontSize = 15.sp,
+                            color = DeckColors.Orange,
                         )
                     }
                 }
@@ -1990,6 +2001,7 @@ internal fun MapStatusChips(
     /** True when the idle panels without their own error line (preview, chooser, fuel) are showing. */
     idleError: Boolean = false,
     slowdownS: Int = 0,
+    historyDelayS: Int = 0,
 ) {
     when {
         rerouting -> Chip(stringResource(R.string.rerouting_chip), DeckColors.Orange)
@@ -1997,6 +2009,10 @@ internal fun MapStatusChips(
         error != null && (navigating || idleError) -> Chip(error, DeckColors.Orange)
         navigating && slowdownS >= 60 -> Chip(
             stringResource(R.string.route_current_slowdown, formatDuration(LocalContext.current, slowdownS)),
+            DeckColors.Orange,
+        )
+        navigating && historyDelayS >= 60 -> Chip(
+            stringResource(R.string.route_history_eta_chip, formatDuration(LocalContext.current, historyDelayS)),
             DeckColors.Orange,
         )
     }
