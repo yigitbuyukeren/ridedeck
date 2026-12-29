@@ -12,6 +12,12 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Navigasyon panelleri (henüz yayımlanmadı)
+
+- **Sürüş** · Sağ ve sol dönüşlerde kalın, kavisli ok kullanılıyor. Mesafenin sayısı biriminden büyük. Yaklaşma çizgisi ilk dönüşe ait bölümde, sonraki manevra ayrı bir satırda. Yolculuk özeti sığdığı yerde varış, süre ve kalan mesafeyi ayrı sütunlara ayırıyor.
+- **Planlama ve varış** · Arama geçmişi, kayıtlı yerler, rota seçimi, benzinlikler ve varış panelleri aynı koyu renkleri kullanıyor. Seçilen rota hem onay simgesi hem çerçeveyle belirtiliyor. Varışta hedef adı da görünüyor. Sürüş kilidi ve bitirme onayı korundu.
+- **Kontrol** · Debug JVM 964/964, lint 0 hata, 91 uyarı, 3 ipucu. API 35 emülatöründe ilk koşuda 43 arayüz testinin 42'si geçti. Büyük yazıda Kaydet hedefi 64 dp altında ölçüldü. İkincil rota düğmeleri 68 dp'ye çıkarıldı ve ilgili 10 testin tümü geçti. 4× sürüşte dönüş ve varış, ayrıca arama, rota ve yakıt ekranları kontrol edildi. Fiziksel araçta okunabilirlik denenmedi.
+
 ## 2026-12-29 — Kapalı alanda konum ve rota başlangıcı (henüz yayımlanmadı)
 
 - **İlk açılış** · Harita güncel uydu ölçümü gelmeden ağdan, sistemin birleşik konumundan veya yakın zamandaki son konumdan açılabilir. Mavi nokta ve halka tahmini konumu gösterir. Konum bulunduğunda hız ölçülemiyorsa kadranda `--` kalır.

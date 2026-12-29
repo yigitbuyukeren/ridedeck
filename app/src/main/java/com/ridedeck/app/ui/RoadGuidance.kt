@@ -43,6 +43,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -111,7 +114,20 @@ internal fun TurnHeadline(
     val spoken = Modifier.clearAndSetSemantics { contentDescription = instruction }
     Column(modifier) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(formatDistance(distanceM), fontSize = distanceSize, lineHeight = distanceSize * 1.1f, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+            val distance = formatDistance(distanceM)
+            val unitAt = distance.lastIndexOf(' ')
+            Text(
+                buildAnnotatedString {
+                    if (unitAt < 0) append(distance) else {
+                        append(distance.substring(0, unitAt))
+                        withStyle(SpanStyle(fontSize = distanceSize * 0.65f, fontWeight = FontWeight.SemiBold)) {
+                            append(distance.substring(unitAt))
+                        }
+                    }
+                },
+                fontSize = distanceSize, lineHeight = distanceSize * 1.1f,
+                fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
+            )
             if (label.plates.isNotEmpty()) Row(
                 if (label.text == null) spoken else Modifier.clearAndSetSemantics { },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

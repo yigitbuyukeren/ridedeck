@@ -28,13 +28,10 @@ import android.content.Context
 import android.os.SystemClock
 import android.widget.Toast
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Canvas as BitmapCanvas
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.Path as BitmapPath
 import androidx.core.graphics.createBitmap
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,16 +52,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Star
@@ -72,7 +64,6 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.ZoomOutMap
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
@@ -103,17 +94,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -179,7 +177,6 @@ import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
-import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
@@ -206,7 +203,7 @@ internal const val SRC_DEST = "dest"
 internal const val SRC_ME = "me"
 internal const val SRC_FUEL = "fuel"
 
-private const val SAVED_SPOT_M = 30.0
+internal const val SAVED_SPOT_M = 30.0
 private const val FULL_FPS = 60
 private const val LOW_POWER_FPS = 20
 
@@ -263,7 +260,18 @@ internal fun roadEventSpot(available: Dp): RoadEventSpot {
 }
 
 /** The dark panels over the map; almost opaque, so street names do not shine through the text. */
-internal val MapPanelColor = Color(0xF5101114)
+internal val MapPanelColor = Color(0xFA111923)
+internal val MapAccent = Color(0xFF83C8FF)
+internal val MapSurface = Color(0xFF263344)
+internal val MapDivider = Color(0x21FFFFFF)
+private val MapMint = Color(0xFF66EDB8)
+private val PanelShape = RoundedCornerShape(24.dp)
+private val PanelInk = Brush.verticalGradient(listOf(Color(0xFC18212E), Color(0xFC10151E)))
+private val GuidanceBlue = Brush.linearGradient(listOf(Color(0xFF1063D5), Color(0xFF0843A3)))
+
+private fun Modifier.panelSurface() = shadow(7.dp, PanelShape)
+    .background(PanelInk).border(1.dp, MapDivider, PanelShape)
+
 /** Second-level text on them: readable at a glance, still quieter than white. */
 internal val MapPanelText = Color(0xFFC7C9D1)
 
@@ -624,7 +632,7 @@ fun MapScreen(
                     if (roadEvent != null && roadEventSpot(available) == RoadEventSpot.UNDER_CARD) RoadAheadChip(roadEvent)
                 }
                 ui.arrived -> ArrivedCard(
-                    next = ui.finalDestination,
+                    next = ui.finalDestination, destination = ui.destination,
                     onContinue = { if (!locked) onContinueNavigation() },
                     locked = locked,
                     onDone = if (ui.finalDestination == null) nav::dismissArrival else requestStop,
@@ -833,14 +841,14 @@ private fun Style.applyDrawing(changes: RouteDrawing.Changes) {
 /** Draw at 4x so MapLibre gets an antialiased 10-by-13 icon inside the blue 13-pixel route. */
 private fun turnHeadBitmap(): Bitmap {
     val bitmap = createBitmap(48, 56).apply { density = 640 }
-    val path = Path().apply {
+    val path = BitmapPath().apply {
         moveTo(24f, 2f)
         lineTo(44f, 54f)
         lineTo(24f, 44f)
         lineTo(4f, 54f)
         close()
     }
-    Canvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+    BitmapCanvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
     return bitmap
 }
 
@@ -994,325 +1002,10 @@ internal fun MapPanelColumn(
 }
 
 @Composable
-private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(MapPanelColor)
-            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(22.dp))
-            .padding(14.dp)
+        modifier = modifier.panelSurface().padding(14.dp)
     ) { content() }
-}
-
-@Composable
-internal fun SearchPanel(
-    ui: NavUi,
-    locked: Boolean,
-    typing: Boolean,
-    onFocus: () -> Unit,
-    onSearch: () -> Unit,
-    places: List<SavedPlace>,
-    onSelect: (Place) -> Unit,
-    onSave: (Place) -> Unit,
-    onRemovePlace: (SavedPlace) -> Unit,
-    recents: List<Place>,
-    onClearRecents: () -> Unit,
-    onSuggestion: (String) -> Unit,
-    /** Where the driver is, for the distance beside each result; null hides the distances. */
-    here: GeoPoint? = null,
-    onUndoClearRecents: (List<Place>) -> Unit = {},
-) {
-    // Delete immediately. Only this in-memory copy expires, even if the lazy row scrolls away.
-    var undo by remember(locked) { mutableStateOf<List<Place>?>(null) }
-    LaunchedEffect(undo) {
-        if (undo != null) {
-            delay(RECENTS_UNDO_MS)
-            undo = null
-        }
-    }
-    GlassPanel(Modifier.fillMaxWidth().testTag("map-search-panel")) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // The query is typed on the app's own keyboard; this box just shows it and opens the keyboard.
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                    .hapticClickable(enabled = !locked, onClick = onFocus).padding(start = 14.dp, end = if (ui.query.isNotEmpty()) 0.dp else 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Search, null, tint = MapPanelText, modifier = Modifier.size(26.dp))
-                Box(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
-                    if (ui.query.isEmpty()) Text(stringResource(R.string.where_to), fontSize = 20.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    else Text(ui.query + if (typing) "▏" else "", fontSize = 20.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (ui.query.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier.padding(start = 8.dp).heightIn(min = 64.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (locked) DeckColors.Gray else DeckColors.RouteBlue)
-                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(stringResource(R.string.search), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
-                }
-            }
-            // The query stays pinned; one lazy list below it keeps large result sets cheap and scrollable.
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-search-results"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (ui.loading) {
-                    item { Text(stringResource(R.string.route_computing), fontSize = 15.sp, color = MapPanelText) }
-                } else if (ui.searching) {
-                    item { Text(stringResource(R.string.searching), fontSize = 15.sp, color = MapPanelText) }
-                } else if (ui.error != null) {
-                    item { Text(ui.error, fontSize = 15.sp, color = DeckColors.Orange) }
-                }
-                if (locked) {
-                    item { Text(stringResource(R.string.map_edit_parked), fontSize = 14.sp, color = DeckColors.Orange) }
-                    return@LazyColumn
-                }
-                val suggestion = ui.suggestion
-                if (suggestion != null && ui.results.isEmpty() && !ui.searching) {
-                    item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                                .pressClickable(enabled = !locked, onClick = { onSuggestion(suggestion) }).padding(horizontal = 16.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) { Text(stringResource(R.string.did_you_mean_fmt, suggestion), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
-                    }
-                }
-                val resultsFor = ui.resultsFor
-                if (resultsFor != null && ui.results.isNotEmpty()) {
-                    item {
-                        Text(stringResource(R.string.search_results_for_fmt, resultsFor), fontSize = 14.sp, color = MapPanelText)
-                    }
-                }
-                if (ui.results.isEmpty() && !ui.loading) {
-                    if (places.isNotEmpty()) item { SavedTiles(places, onGo = onSelect, onRemove = onRemovePlace) }
-                    if (undo != null || recents.isNotEmpty()) item {
-                        RecentTiles(
-                            recents, onGo = onSelect, canUndo = undo != null,
-                            here = here,
-                            onClear = {
-                                undo = recents.toList()
-                                onClearRecents()
-                            },
-                            onUndo = {
-                                undo?.let { snapshot ->
-                                    undo = null
-                                    onUndoClearRecents(snapshot)
-                                }
-                            },
-                        )
-                    }
-                    if (!ui.searching) {
-                        item {
-                            Text(
-                                stringResource(when {
-                                    ui.error != null -> R.string.hint_long_press
-                                    ui.query.isNotBlank() -> R.string.map_search_again
-                                    places.isEmpty() -> R.string.saved_hint
-                                    else -> R.string.hint_long_press
-                                }),
-                                fontSize = 14.sp, color = MapPanelText,
-                            )
-                        }
-                    }
-                }
-                items(ui.results) { place ->
-                    val saved = places.any { Geo.distance(it.place.point, place.point) < SAVED_SPOT_M }
-                    val saveAction = stringResource(if (saved) R.string.save_place_remove_desc else R.string.save_place_add_desc)
-                    val saveState = stringResource(if (saved) R.string.map_state_on else R.string.map_state_off)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).heightIn(min = 64.dp)
-                                .hapticClickable(haptic = RideHaptic.Select) { onSelect(place) }
-                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(place.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (place.detail.isNotBlank()) {
-                                    Text(place.detail, fontSize = 14.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            if (here != null) {
-                                Text(
-                                    formatDistance(Geo.distance(here, place.point).toInt()),
-                                    fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MapPanelText,
-                                    maxLines = 1, textAlign = TextAlign.End,
-                                    modifier = Modifier.widthIn(min = 56.dp),
-                                )
-                            }
-                        }
-                        Box(
-                            Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Select) { onSave(place) }
-                                .semantics {
-                                    contentDescription = saveAction
-                                    stateDescription = saveState
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder, null,
-                                tint = if (saved) DeckColors.Orange else MapPanelText, modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private const val RECENTS_UNDO_MS = 5_000L
-
-@Composable
-private fun RecentTiles(
-    recents: List<Place>,
-    onGo: (Place) -> Unit,
-    canUndo: Boolean,
-    onClear: () -> Unit,
-    onUndo: () -> Unit,
-    here: GeoPoint? = null,
-) {
-    if (canUndo) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = MapPanelText, modifier = Modifier.weight(1f))
-            PillButton(
-                stringResource(R.string.recents_undo), DeckColors.RouteBlue, onUndo, Modifier.widthIn(min = 64.dp),
-                textColor = Color.White, minHeight = 64.dp, horizontalPadding = 16.dp, fontSize = 15.sp, haptic = RideHaptic.Confirm,
-            )
-        }
-        return
-    }
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        recents.forEach { place ->
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                    .pressClickable(onClick = { onGo(place) }).padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    place.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (here != null) {
-                    Text(
-                        formatDistance(Geo.distance(here, place.point).toInt()),
-                        fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MapPanelText,
-                        maxLines = 1, textAlign = TextAlign.End,
-                    )
-                }
-            }
-        }
-        Box(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-                .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(16.dp))
-                .pressClickable(haptic = RideHaptic.Reject, onClick = onClear).padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MapPanelText) }
-    }
-}
-
-/** Home, work and favorites as big tiles: one tap to route, a visible X opens the remove confirmation. */
-@Composable
-private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove: (SavedPlace) -> Unit) {
-    var confirm by remember { mutableStateOf<SavedPlace?>(null) }
-    val removeLabel = stringResource(R.string.delete_place_action)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(places) { sp ->
-            Row(
-                modifier = Modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-                    .background(DeckColors.PanelHigh)
-                    .hapticClickable(haptic = RideHaptic.Select) { onGo(sp.place) }
-                    .padding(start = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    when (sp.kind) {
-                        PlaceKind.HOME -> Icons.Rounded.Home
-                        PlaceKind.WORK -> Icons.Rounded.Work
-                        PlaceKind.FAVORITE -> Icons.Rounded.Star
-                    },
-                    null, tint = Color.White, modifier = Modifier.size(24.dp),
-                )
-                Column(modifier = Modifier.padding(start = 10.dp).widthIn(max = 130.dp)) {
-                    Text(
-                        savedLabel(sp),
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    // Home/Work show their address.
-                    val sub = when (sp.kind) { PlaceKind.HOME, PlaceKind.WORK -> sp.place.name; PlaceKind.FAVORITE -> "" }
-                    if (sub.isNotBlank()) {
-                        Text(sub, fontSize = 13.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                // A visible 64 dp delete target instead of the hidden long press; the removal itself
-                // still needs the confirmation dialog below.
-                Box(
-                    modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { confirm = sp },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, removeLabel, tint = MapPanelText, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
-    }
-    val pending = confirm
-    if (pending != null && !LocalSosActive.current) {
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            containerColor = LocalDeckPalette.current.card,
-            titleContentColor = LocalDeckPalette.current.text,
-            textContentColor = LocalDeckPalette.current.textSecondary,
-            title = {
-                Text(stringResource(R.string.delete_place_confirm_title), fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Text(savedLabel(pending))
-            },
-            confirmButton = {
-                PillButton(
-                    text = stringResource(R.string.delete_place_action),
-                    color = DeckColors.EndRed,
-                    onClick = {
-                        onRemove(pending)
-                        confirm = null
-                    },
-                    textColor = Color.White,
-                    horizontalPadding = 20.dp,
-                    minHeight = 64.dp,
-                    singleLine = true,
-                )
-            },
-            dismissButton = {
-                PillButton(
-                    text = stringResource(R.string.stop_confirm_cancel),
-                    color = LocalDeckPalette.current.cardHigh,
-                    onClick = { confirm = null },
-                    textColor = LocalDeckPalette.current.text,
-                    horizontalPadding = 20.dp,
-                    minHeight = 64.dp,
-                    singleLine = true,
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun savedLabel(sp: SavedPlace): String = when (sp.kind) {
-    PlaceKind.HOME -> stringResource(R.string.saved_home)
-    PlaceKind.WORK -> stringResource(R.string.saved_work)
-    PlaceKind.FAVORITE -> sp.place.name
 }
 
 @Composable
@@ -1328,12 +1021,17 @@ internal fun SaveChooser(place: Place, onPick: (PlaceKind) -> Unit, onCancel: ()
             choices.forEach { (kind, icon, labelRes) ->
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-                        .background(DeckColors.PanelHigh).pressClickable(onClick = { onPick(kind) })
+                        .background(MapSurface).pressClickable(onClick = { onPick(kind) })
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                    val tint = when (kind) {
+                        PlaceKind.HOME -> MapAccent
+                        PlaceKind.WORK -> DeckColors.Cyan
+                        PlaceKind.FAVORITE -> DeckColors.Orange
+                    }
+                    Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
                     Text(stringResource(labelRes), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }
@@ -1390,12 +1088,16 @@ internal fun RouteCard(
           // Everything but Start / Cancel scrolls, so the primary actions stay reachable on a short screen.
           Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(ui.destination?.name.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Place, null, tint = MapAccent, modifier = Modifier.size(26.dp))
+                    Text(ui.destination?.name.orEmpty(), fontSize = 23.sp, lineHeight = 28.sp,
+                        fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 if (ui.loading) {
                     Text(stringResource(R.string.route_updating), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.Bottom) {
-                        Text(formatDuration(context, route.durationS.toInt()), fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(formatDuration(context, route.durationS.toInt()), fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = MapMint)
                         Text(
                             "${formatDistance(route.distanceM.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
                             fontSize = 17.sp, lineHeight = 26.sp, color = MapPanelText,
@@ -1408,17 +1110,21 @@ internal fun RouteCard(
                 }
             }
             if (ui.choices.size > 1 && !ui.cachedPreview && !locked) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ui.choices.forEachIndexed { i, r ->
-                        val delta = (r.durationS - ui.choices.first().durationS).toInt() / 60
-                        RouteChoiceChip(
-                            duration = formatDuration(context, r.durationS.toInt()),
-                            distance = formatDistance(r.distanceM.toInt()) +
-                                if (i > 0 && delta != 0) " (${if (delta > 0) "+" else ""}$delta)" else "",
-                            selected = r === route,
-                            onClick = { onChoose(i) },
-                            modifier = Modifier.weight(1f),
-                        )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // On compact windows allow the last option to scroll into view with a full touch area.
+                    val scrollChoices = maxWidth < (ui.choices.size * 96 - 8).dp || LocalDensity.current.fontScale > 1.35f
+                    val row = if (scrollChoices) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                    Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ui.choices.forEachIndexed { i, r ->
+                            RouteChoiceChip(
+                                duration = formatDuration(context, r.durationS.toInt()),
+                                distance = formatDistance(r.distanceM.toInt()),
+                                selected = r === route,
+                                onClick = { onChoose(i) },
+                                modifier = (if (scrollChoices) Modifier.widthIn(min = 120.dp) else Modifier.weight(1f))
+                                    .testTag("map-choice-$i"),
+                            )
+                        }
                     }
                 }
             }
@@ -1524,13 +1230,22 @@ internal fun RouteCard(
                             stringResource(R.string.cached_route_refresh), DeckColors.RouteBlue, onRefreshPreview,
                             target.testTag("map-refresh-preview"), horizontalPadding = 8.dp, fontSize = 16.sp,
                         )
-                        else -> PillButton(stringResource(R.string.start), DeckColors.Green, onStart, target)
+                        else -> Row(
+                            target.heightIn(min = 72.dp).clip(RoundedCornerShape(20.dp)).background(MapMint)
+                                .pressClickable(onClick = onStart).padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Navigation, null, tint = Color(0xFF05291E), modifier = Modifier.size(24.dp))
+                            Text(stringResource(R.string.start), fontSize = cappedSp(20f, 1.4f), color = Color(0xFF05291E),
+                                fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 if (maxWidth >= 200.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         primary(Modifier.weight(2f))
-                        PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.weight(1f), horizontalPadding = 8.dp)
+                        CancelRouteButton(onCancel, Modifier.weight(1f))
                     }
                 } else {
                     // Very narrow multi-window widths: keep both primary targets >=64 dp and scroll to them
@@ -1540,11 +1255,23 @@ internal fun RouteCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         primary(Modifier.widthIn(min = 112.dp))
-                        PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.widthIn(min = 88.dp), horizontalPadding = 8.dp)
+                        CancelRouteButton(onCancel, Modifier.widthIn(min = 88.dp))
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CancelRouteButton(onCancel: () -> Unit, modifier: Modifier) {
+    Box(
+        modifier.heightIn(min = 72.dp).clip(RoundedCornerShape(20.dp)).background(MapSurface)
+            .pressClickable(onClick = onCancel).padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(stringResource(R.string.cancel), color = Color.White, fontSize = cappedSp(18f, 1.35f),
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -1563,9 +1290,9 @@ private fun RouteAction(
 ) {
     Row(
         modifier = modifier
-            .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
+            .defaultMinSize(minWidth = 64.dp, minHeight = 68.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(DeckColors.PanelHigh)
+            .background(MapSurface)
             .hapticClickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1687,9 +1414,9 @@ private fun RouteChoiceChip(
 ) {
     val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
     Column(
-        modifier = modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (selected) DeckColors.RouteBlue else DeckColors.PanelHigh)
-            .border(1.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
+        modifier = modifier.heightIn(min = 70.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Color(0xFF123C6A) else Color(0xFF202B39))
+            .border(if (selected) 2.dp else 1.dp, if (selected) MapAccent else MapDivider, RoundedCornerShape(16.dp))
             .semantics { role = Role.Switch; stateDescription = state }
             .hapticClickable(haptic = RideHaptic.Select, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1701,20 +1428,20 @@ private fun RouteChoiceChip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selected) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MapAccent, modifier = Modifier.size(17.dp))
             }
             Text(
                 duration,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = cappedSp(17f, 1.35f),
+                fontWeight = FontWeight.Bold,
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
         }
         Text(
             distance,
-            fontSize = 12.sp,
-            lineHeight = 15.sp,
+            fontSize = cappedSp(14f, 1.4f),
+            lineHeight = cappedSp(18f, 1.4f),
             color = if (selected) Color.White else MapPanelText,
             textAlign = TextAlign.Center,
         )
@@ -1727,8 +1454,8 @@ private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, mo
     val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
     Row(
         modifier = modifier.height(64.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (selected) DeckColors.RouteBlue else DeckColors.PanelHigh)
-            .border(1.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
+            .background(if (selected) Color(0xFF123C6A) else MapSurface)
+            .border(1.dp, if (selected) MapAccent else Color.Transparent, RoundedCornerShape(16.dp))
             .semantics { role = Role.Switch; stateDescription = state }
             .hapticClickable(haptic = RideHaptic.Select, onClick = onClick).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center,
@@ -1788,15 +1515,31 @@ internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel
 }
 
 @Composable
-internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Unit, locked: Boolean = false) {
+internal fun ArrivedCard(
+    next: Place?, onContinue: () -> Unit, onDone: () -> Unit, locked: Boolean = false,
+    destination: Place? = null,
+) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-arrived-card")) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                stringResource(if (next != null) R.string.stop_arrived else R.string.arrived),
-                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = MapMint, modifier = Modifier.size(44.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(stringResource(if (next != null) R.string.stop_arrived else R.string.arrived),
+                        fontSize = cappedSp(22f, 1.4f), lineHeight = cappedSp(26f, 1.4f),
+                        fontWeight = FontWeight.Bold, color = Color.White)
+                    destination?.name?.takeIf { it.isNotBlank() }?.let { name ->
+                        Text(name, fontSize = 17.sp, color = MapPanelText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
             if (next != null) {
-                Text(next.name, fontSize = 17.sp, color = MapPanelText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Flag, null, tint = MapAccent, modifier = Modifier.size(22.dp))
+                    Text(next.name, fontSize = 17.sp, color = MapPanelText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 if (locked) Text(stringResource(R.string.map_edit_parked), fontSize = 15.sp, color = DeckColors.Orange)
                 else PillButton(
                     stringResource(R.string.continue_trip), DeckColors.RouteBlue, onContinue, Modifier.fillMaxWidth(),
@@ -1835,7 +1578,8 @@ internal fun FuelPanel(
 ) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-fuel-panel")) {
         val header: @Composable () -> Unit = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Rounded.LocalGasStation, null, tint = MapAccent, modifier = Modifier.size(32.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         stringResource(R.string.fuel_title),
@@ -1928,8 +1672,8 @@ private fun FuelRow(
     val name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) }
     val place = station.place.copy(name = name)
     val surface = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-        .background(if (selected) Color(0xFF182438) else DeckColors.PanelHigh)
-        .border(if (selected) 1.5.dp else 0.dp, if (selected) DeckColors.RouteBlue else Color.Transparent, RoundedCornerShape(16.dp))
+        .background(if (selected) Color(0xFF163965) else Color(0xFF202B39))
+        .then(if (selected) Modifier.border(1.5.dp, MapAccent, RoundedCornerShape(16.dp)) else Modifier)
     val summary: @Composable (Modifier) -> Unit = { modifier ->
         Column(
             modifier.heightIn(min = 64.dp)
@@ -1938,8 +1682,9 @@ private fun FuelRow(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${formatDistance(station.distanceM)} · ${stringResource(R.string.map_station_distance)}", fontSize = 13.sp, color = MapPanelText)
+            Text(name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${formatDistance(station.distanceM)} · ${stringResource(R.string.map_station_distance)}",
+                fontSize = 14.sp, lineHeight = 18.sp, color = MapPanelText)
             if (place.detail.isNotBlank()) {
                 Text(place.detail, fontSize = 13.sp, color = MapPanelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -2034,46 +1779,50 @@ internal fun ManeuverBanner(ui: NavUi) {
     val maneuver = route.maneuvers.getOrNull(ui.maneuverIndex) ?: return
     val following = route.maneuvers.getOrNull(ui.maneuverIndex + 1)?.takeIf { it.type !in 4..7 && maneuver.lengthM < 400 }
     val approach = (1f - ui.distToNextM / APPROACH_BAR_M).coerceIn(0f, 1f)
+    val scroll = rememberScrollState()
+    LaunchedEffect(route, ui.maneuverIndex) { if (scroll.value != 0) scroll.scrollTo(0) }
     Column(
-        modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(DeckColors.RouteBlue)
-            // Drawn over the bottom padding, so its appearing never moves the text. It stays inside the card: on the
-            // edge its white melted into a light map and the card looked cut off.
-            .drawWithContent {
+        Modifier.fillMaxWidth().shadow(8.dp, PanelShape)
+            .background(GuidanceBlue).border(1.dp, Color(0x34FFFFFF), PanelShape)
+            .verticalScroll(scroll).testTag("map-maneuver-banner"),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().drawWithContent {
                 drawContent()
                 if (approach > 0f) {
-                    val inset = 22.dp.toPx()
-                    val y = size.height - 6.dp.toPx()
+                    // Keep the distance cue with the current manoeuvre, above the following turn.
+                    val inset = 19.dp.toPx()
+                    val y = size.height - 10.dp.toPx()
                     val end = inset + (size.width - 2 * inset) * approach
-                    drawLine(Color(0x40FFFFFF), Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
-                    drawLine(Color.White, Offset(inset, y), Offset(end, y), 4.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color(0x46FFFFFF), Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color(0xFF92E8FF), Offset(inset, y), Offset(end, y), 4.dp.toPx(), StrokeCap.Round)
+                    drawCircle(Color.White, 3.dp.toPx(), Offset(end, y))
                 }
-            }
-            // A large chosen font can make the full manoeuvre taller than the short panel; keep it readable by scrolling.
-            .verticalScroll(rememberScrollState())
-            .testTag("map-maneuver-banner"),
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 16.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            }.padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                TurnArrow(maneuver, 72.dp)
-                TurnHeadline(maneuver, ui.distToNextM, distanceSize = cappedSp(38f, 1.5f), textSize = 19.sp, modifier = Modifier.weight(1f), arrivingAt = ui.arrivingAt())
+                TurnArrow(maneuver, 76.dp)
+                TurnHeadline(maneuver, ui.distToNextM, distanceSize = cappedSp(42f, 1.4f), textSize = 19.sp,
+                    modifier = Modifier.weight(1f), arrivingAt = ui.arrivingAt())
             }
-            LaneRow(maneuver.lanes, ui.distToNextM)
+            LaneRow(maneuver.lanes, ui.distToNextM, Modifier.align(Alignment.CenterHorizontally))
         }
         if (following != null) {
             Row(
-                Modifier.fillMaxWidth().background(Color(0x40000000)).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 9.dp),
+                Modifier.fillMaxWidth().background(Color(0xFF0B3268))
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(stringResource(R.string.then_label), fontSize = 16.sp, color = Color(0xD9FFFFFF))
-                Icon(maneuverIcon(following.type), null, tint = Color.White, modifier = Modifier.size(30.dp))
+                Text(stringResource(R.string.then_label), fontSize = cappedSp(15f, 1.4f), fontWeight = FontWeight.Medium, color = Color(0xFFB9DCFF))
+                Icon(maneuverIcon(following.type), null, tint = Color.White, modifier = Modifier.size(28.dp))
                 val next = turnLabel(following)
                 Text(
-                    // Heard, not seen, the arrow is missing: a screen reader gets the whole sentence.
-                    modifier = Modifier.clearAndSetSemantics { contentDescription = following.instruction.trimEnd('.') },
+                    modifier = Modifier.weight(1f).clearAndSetSemantics {
+                        contentDescription = following.instruction.trimEnd('.')
+                    },
                     text = next.text ?: next.plates.joinToString(" "), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -2084,7 +1833,32 @@ internal fun ManeuverBanner(ui: NavUi) {
 @Composable
 internal fun TurnArrow(maneuver: Maneuver, size: Dp) {
     Box(contentAlignment = Alignment.Center) {
-        Icon(maneuverIcon(maneuver.type), null, tint = Color.White, modifier = Modifier.size(size))
+        if (maneuver.type == 10 || maneuver.type == 15) {
+            // A wide, radiused bend and a solid arrowhead remain visible at dashboard distance.
+            Canvas(Modifier.size(size)) {
+                val unit = this.size.minDimension / 76f
+                scale(if (maneuver.type == 15) -unit else unit, unit, pivot = Offset.Zero) {
+                    val x = if (maneuver.type == 15) -76f else 0f
+                    val shaft = Path().apply {
+                        moveTo(x + 16, 65f)
+                        lineTo(x + 16, 39f)
+                        quadraticTo(x + 16, 23f, x + 32, 23f)
+                        lineTo(x + 51, 23f)
+                    }
+                    drawPath(shaft, Color.White, style = Stroke(10f, cap = StrokeCap.Round))
+                    val head = Path().apply {
+                        moveTo(x + 49, 7f)
+                        lineTo(x + 68, 23f)
+                        lineTo(x + 49, 39f)
+                        close()
+                    }
+                    drawPath(head, Color.White)
+                    drawPath(head, Color.White, style = Stroke(3f, join = StrokeJoin.Round))
+                }
+            }
+        } else {
+            Icon(maneuverIcon(maneuver.type), null, tint = Color.White, modifier = Modifier.size(size))
+        }
         if (maneuver.roundaboutExit > 0) {
             Text("${maneuver.roundaboutExit}", fontSize = cappedSp(size.value * 0.3f), fontWeight = FontWeight.Bold, color = Color.White)
         }
@@ -2096,35 +1870,59 @@ private fun TripBar(ui: NavUi, onStop: () -> Unit) {
     val context = LocalContext.current
     val now by rememberNowMs()
     val eta = DateFormat.getTimeFormat(context).format(Date(now + ui.remainingS * 1000L))
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(38.dp)).background(MapPanelColor)
-            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(38.dp))
-            .padding(start = 24.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("map-trip-bar"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            // Orange when the ride is well off the plan: the time shown is RideDeck's own estimate, not the service's.
-            Text(
-                stringResource(R.string.arrival_fmt, eta), fontSize = cappedSp(22f), lineHeight = cappedSp(27f), fontWeight = FontWeight.Bold,
-                color = if (ui.etaDrift) DeckColors.Orange else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "${formatDuration(context, ui.remainingS)} · ${formatDistance(ui.remainingM)}",
-                fontSize = cappedSp(17f), lineHeight = cappedSp(21f), color = MapPanelText, maxLines = 2,
-            )
+    val duration = formatDuration(context, ui.remainingS)
+    val distance = formatDistance(ui.remainingM)
+    val timeColor = if (ui.etaDrift) DeckColors.Orange else MapMint
+    BoxWithConstraints(Modifier.fillMaxWidth().panelSurface().padding(8.dp).testTag("map-trip-bar")) {
+        val columns = maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.25f &&
+            duration.length <= 6 && distance.length <= 6 && eta.length <= 5
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (columns) {
+                TripMetric(eta, R.string.panel_arrival, Modifier.weight(1f), timeColor)
+                TripDivider()
+                TripMetric(duration, R.string.panel_duration, Modifier.weight(1f))
+                TripDivider()
+                TripMetric(distance, R.string.panel_left, Modifier.weight(1.12f))
+            } else {
+                Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                    Text(stringResource(R.string.arrival_fmt, eta), fontSize = cappedSp(20f), fontWeight = FontWeight.Bold,
+                        color = timeColor, maxLines = 2, lineHeight = cappedSp(23f))
+                    Text("$duration · $distance", fontSize = cappedSp(15f), lineHeight = cappedSp(18f),
+                        color = MapPanelText, maxLines = 2)
+                }
+            }
+            Column(
+                Modifier.widthIn(min = 68.dp).heightIn(min = 64.dp).clip(RoundedCornerShape(17.dp))
+                    .background(Color(0xFF52202A)).border(1.dp, Color(0x66FF7777), RoundedCornerShape(17.dp))
+                    .testTag("map-trip-finish").pressClickable(onClick = onStop).padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(Icons.Rounded.Stop, null, tint = Color(0xFFFF8587), modifier = Modifier.size(28.dp))
+                Text(stringResource(R.string.finish), color = Color.White, fontSize = cappedSp(15f),
+                    fontWeight = FontWeight.SemiBold, lineHeight = cappedSp(18f))
+            }
         }
-        PillButton(
-            stringResource(R.string.finish), DeckColors.EndRed, onStop, Modifier.widthIn(min = 104.dp),
-            minHeight = 64.dp, horizontalPadding = 14.dp, fontSize = cappedSp(18f),
-        )
     }
+}
+
+@Composable
+private fun TripMetric(value: String, label: Int, modifier: Modifier, tint: Color = Color.White) {
+    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        val size = cappedSp(if (value.length > 5) 18f else 21f, maxScale = 1.08f)
+        Text(value, fontSize = size, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1)
+        Text(stringResource(label), color = MapPanelText, fontSize = cappedSp(13f), fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun TripDivider() {
+    Box(Modifier.width(1.dp).height(32.dp).background(MapDivider))
 }
 
 @Composable
 internal fun RouteDestination(ui: NavUi) {
     Row(
-        Modifier.clip(RoundedCornerShape(20.dp)).background(DeckColors.RouteBlue)
+        Modifier.clip(RoundedCornerShape(20.dp)).background(GuidanceBlue)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
