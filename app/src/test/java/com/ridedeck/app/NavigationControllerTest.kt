@@ -107,8 +107,14 @@ private class FakeRouting(private val routes: ArrayDeque<Route>) : Routing {
 
 private class RecordingSpeaker : Speaker {
     val said = mutableListOf<String>()
+    override var usesKore = false
+    val clips = mutableListOf<List<String>>()
+    var koreStops = 0
+    var globalStops = 0
+    override fun speakKore(clips: List<String>) { this.clips.add(clips) }
+    override fun stopKore() { koreStops++ }
     override fun speak(text: String) { said += text }
-    override fun stop() {}
+    override fun stop() { globalStops++ }
     override fun shutdown() {}
 }
 
@@ -138,7 +144,7 @@ class NavigationControllerTest {
     private var clock = 1L
 
     private fun fixAt(p: GeoPoint) = LocationState(
-        speedKmh = 50, fixAtMs = ++clock, lat = p.lat, lon = p.lon,
+        speedKmh = 50, fixAtMs = ++clock, lat = p.lat, lon = p.lon, accuracyM = 5,
         gpsProviderEnabled = true, locationPermissionGranted = true,
     )
 
@@ -162,6 +168,128 @@ class NavigationControllerTest {
     private fun startGuidance() {
         nav.selectPlace(dest)
         nav.startNavigation()
+    }
+
+    @Test fun koreNeverUsesDepartureRoadNamesOrPostTurnTextAndAnnouncesArrivalOnce() {
+        speaker.usesKore = true
+        val route = straightRoute().let { r ->
+            r.copy(maneuvers = r.maneuvers.map {
+                it.copy(alert = "", verbal = "Private street", streetNames = listOf("Private street"),
+                    postVerbal = "Continue on Private street", type = if (it.type == 4) 5 else it.type)
+            })
+        }
+        routing.routeHandler = { _, _ -> Result.success(route) }
+        startGuidance()
+        assertTrue(speaker.clips.isEmpty())
+        for (i in listOf(12, 14, 14, 16, 19, 20, 20)) drive(i)
+        assertEquals(listOf(listOf("d_300", "right"), listOf("right"), listOf("ahead_right"), listOf("arrived")), speaker.clips)
+        assertTrue(speaker.said.isEmpty())
+        assertTrue(nav.ui.value.arrived)
+        assertEquals(0, speaker.globalStops)
+    }
+
+    @Test fun koreWaitsForAConfidentLiveMatchAndCancelsTheTurnOnDeviation() {
+        speaker.usesKore = true
+        startGuidance()
+        val near = straightRoute().shape[14]
+        clock += 60_000
+        location.value = fixAt(near).copy(fixAtMs = 1L)
+        location.value = fixAt(near).copy(accuracyM = null)
+        location.value = fixAt(near).copy(accuracyM = 100)
+        location.value = fixAt(near).copy(bearing = 180f)
+        assertTrue(speaker.clips.isEmpty())
+        drive(14)
+        assertEquals(listOf(listOf("right")), speaker.clips)
+        val stops = speaker.koreStops
+        location.value = fixAt(GeoPoint(near.lat, near.lon + 0.004))
+        assertEquals(stops + 1, speaker.koreStops)
+        nav.stopNavigation()
+        assertEquals(0, speaker.globalStops)
+        assertEquals(listOf(listOf("right")), speaker.clips)
+    }
+
+    @Test fun koreCuesDuringCallsAndDoesNotRepeatImmediatelyAfterCatchUp() {
+        speaker.usesKore = true
+        var call = true
+        var cues = 0
+        nav = NavigationController(text, scope, location, speaker, routing, fuel,
+            nowMs = { clock }, inCall = { call }, cue = { cues++ })
+        startGuidance()
+        drive(12)
+        drive(14)
+        assertEquals(1, cues)
+        assertTrue(speaker.clips.isEmpty())
+        clock += 6_000
+        call = false
+        repeat(2) { location.value = fixAt(GeoPoint(start.lat + 14.6 * STEP, start.lon)) }
+        assertEquals(listOf(listOf("right")), speaker.clips)
+        assertTrue(speaker.said.isEmpty())
+    }
+
+    @Test fun koreStopsOldRouteAudioAndTreatsFuelLegAsAStop() {
+        speaker.usesKore = true
+        startGuidance()
+        drive(12)
+        val stops = speaker.koreStops
+        nav.detourVia(Place("Fuel", "", GeoPoint(start.lat + 32 * STEP, start.lon)))
+        assertTrue(speaker.koreStops > stops)
+        drive(31)
+        drive(32)
+        assertEquals(listOf(listOf("d_300", "right"), listOf("stop_ahead"), listOf("stop_arrived")), speaker.clips)
+        assertTrue(speaker.said.isEmpty())
+        assertEquals(0, speaker.globalStops)
+    }
+
+    @Test fun koreOnlyAnnouncesConfirmedRerouteTransitionsAndSuspendsOldTurns() {
+        speaker.usesKore = true
+        startGuidance()
+        val answer = CompletableDeferred<Result<Route>>()
+        routing.routeHandler = { _, _ -> answer.await() }
+        val off = GeoPoint(start.lat + 5 * STEP, start.lon + 0.0036)
+        fun retry() { clock += 11_000; repeat(4) { location.value = fixAt(off) } }
+        retry()
+        assertTrue(nav.ui.value.rerouting)
+        drive(14)
+        assertEquals(listOf(listOf("reroute")), speaker.clips)
+        answer.complete(Result.success(straightRoute()))
+        routing.routeHandler = { _, _ -> Result.failure(IOException()) }
+        retry()
+        retry()
+        retry()
+        assertTrue(nav.ui.value.guidanceDegraded)
+        routing.routeHandler = { from, _ -> Result.success(straightRoute(from)) }
+        retry()
+        assertFalse(nav.ui.value.guidanceDegraded)
+        assertEquals(listOf("reroute", "reroute", "unavailable", "updated"), speaker.clips.map { it.single() })
+        assertTrue(speaker.said.isEmpty())
+    }
+
+    @Test fun koreTrackingErrorsAnnounceStopWithoutFlushingEmergencySpeech() {
+        speaker.usesKore = true
+        startGuidance()
+        location.value = location.value.copy(gpsProviderEnabled = false)
+        assertEquals(NavigationTermination.LOCATION_DISABLED, nav.ui.value.termination)
+        drive(0)
+        startGuidance()
+        location.value = location.value.copy(locationPermissionGranted = false)
+        assertEquals(NavigationTermination.LOCATION_PERMISSION_REVOKED, nav.ui.value.termination)
+        drive(0)
+        nav.shutdown()
+        nav = NavigationController(text, scope, location, speaker, routing, fuel, nowMs = { clock },
+            locationUpdates = flow { throw IOException() })
+        startGuidance()
+        assertEquals(NavigationTermination.TRACKING_ERROR, nav.ui.value.termination)
+        assertEquals(List(3) { listOf("nav_stopped") }, speaker.clips)
+        assertEquals(0, speaker.globalStops)
+        assertTrue(speaker.said.isEmpty())
+    }
+
+    @Test fun koreKeepsTheIndependentWrongWayWarningOnTts() {
+        speaker.usesKore = true
+        startGuidance()
+        for (i in 1..3) location.value = oppositeFix(i)
+        assertEquals(listOf("t${R.string.wrong_way_uturn_voice}"), speaker.said)
+        assertTrue(speaker.clips.isEmpty())
     }
 
     @Test

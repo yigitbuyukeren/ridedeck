@@ -174,6 +174,10 @@ object RideReadinessAssessment {
     }
 
     private fun voice(tts: TtsFacts, internet: ConnectivityStatus): ReadinessItem {
+        tts.recordedGuidanceAvailable?.let { installed ->
+            return if (installed) ReadinessItem(ReadinessKind.VOICE, ReadinessStatus.READY, ReadinessDetail.VOICE_READY)
+            else ReadinessItem(ReadinessKind.VOICE, ReadinessStatus.MISSING, ReadinessDetail.VOICE_LANGUAGE_MISSING)
+        }
         // A failed engine is a known missing fact even when the language could not be probed.
         if (tts.engineInitialized == null) {
             return ReadinessItem(ReadinessKind.VOICE, ReadinessStatus.UNKNOWN, ReadinessDetail.VOICE_UNKNOWN)

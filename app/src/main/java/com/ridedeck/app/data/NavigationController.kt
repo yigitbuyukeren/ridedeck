@@ -210,6 +210,7 @@ class NavigationController(
     private var routeSpeedRoute: Route? = null
     /** The manoeuvre whose instruction a call swallowed; read once the call ends, if it is still ahead. */
     private var missedPrompt = -1
+    private val kore = KoreGuidance(voice, inCall, cue)
 
     private fun here(): GeoPoint? =
         location.value.takeIf { it.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) }?.let { GeoPoint(it.lat, it.lon) }
@@ -366,7 +367,7 @@ class NavigationController(
             onUserRouteChoice(RouteChoiceReason.DESTINATION)
             rememberChosen(place)
             markRouteComputed()
-            voice.stop()
+            if (!voice.usesKore) voice.stop()
             begin(route, check.startIndex, replacement = place)
         }
     }
@@ -602,7 +603,7 @@ class NavigationController(
         }
         userPreview = explicit
         trackJob?.cancel()
-        voice.stop()
+        if (!voice.usesKore) voice.stop()
         _ui.update {
             it.copy(destination = place, finalDestination = null, stops = emptyList(), stopsPassed = 0, route = null, choices = emptyList(), query = place.name,
                 results = emptyList(), searching = false, suggestion = null, resultsFor = null, loading = true, error = null,
@@ -747,6 +748,7 @@ class NavigationController(
                 resetArrivalProgress()
                 offRouteFixes = 0
                 spoken.clear()
+                kore.reset()
                 lastNext = -1
             }
             markRouteComputed()
@@ -768,6 +770,7 @@ class NavigationController(
     }
 
     private fun invalidateRoute(): Long {
+        if (voice.usesKore) kore.invalidate()
         routeGeneration++
         routeJob?.cancel()
         routeJob = null
@@ -987,6 +990,7 @@ class NavigationController(
         nextRerouteAtMs = 0L
         rerouteSpoken = false
         spoken.clear()
+        kore.reset()
         lastMatchAtMs = 0L
         val next = route.maneuvers.indexOfFirst { it.beginIndex > startIndex }.takeIf { it >= 0 } ?: route.maneuvers.lastIndex
         val remaining = (route.distanceM - route.cumulative[startIndex]).coerceAtLeast(0.0)
@@ -1006,7 +1010,7 @@ class NavigationController(
                 termination = NavigationTermination.NONE)
         }
         loadRouteHistory(route, routeGeneration)
-        if (startIndex == 0) route.maneuvers.firstOrNull()?.let { first ->
+        if (!voice.usesKore && startIndex == 0) route.maneuvers.firstOrNull()?.let { first ->
             val post = first.postVerbal.takeIf { first.lengthM >= PromptSchedule.POST_MIN_M && route.maneuvers.size > 1 }.orEmpty()
             voice.speak(listOf(first.verbal, post).filter { it.isNotBlank() }.joinToString(" "), SpeechPriority.NAVIGATION)
         }
@@ -1039,7 +1043,7 @@ class NavigationController(
             } catch (_: Exception) {
                 if (_ui.value.navigating) {
                     invalidateRoute()
-                    voice.stop()
+                    if (voice.usesKore) kore.status("nav_stopped") else voice.stop()
                     _ui.update {
                         it.copy(navigating = false, approximateGuidance = false, rerouting = false, error = text(R.string.voice_navigation_tracking_failed),
                             termination = NavigationTermination.TRACKING_ERROR)
@@ -1071,7 +1075,7 @@ class NavigationController(
         // A route still being computed (re-route, stop detour) must not come back to life after "Finish".
         invalidateRoute()
         fuelJob?.cancel()
-        voice.stop()
+        if (!voice.usesKore) voice.stop()
         wrongWayFixes = 0
         wrongWayAnnounced = false
         lastRemainingM = Double.MAX_VALUE
@@ -1162,6 +1166,7 @@ class NavigationController(
         resetArrivalProgress()
         offRouteFixes = 0
         spoken.clear()
+        kore.reset()
         markRouteComputed()
         _ui.update {
             it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false, error = null,
@@ -1175,7 +1180,7 @@ class NavigationController(
         }
         loadRouteHistory(route, request.generation)
         lastNext = -1
-        if (progressIndex == 0) route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
+        if (!voice.usesKore && progressIndex == 0) route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
         return true
     }
 
@@ -1239,7 +1244,7 @@ class NavigationController(
         }
         if (state.navigating && fix.locationPermissionGranted == false) {
             invalidateRoute()
-            voice.stop()
+            if (voice.usesKore) kore.status("nav_stopped") else voice.stop()
             _ui.update {
                 it.copy(navigating = false, approximateGuidance = false, rerouting = false, error = text(R.string.voice_navigation_permission_revoked),
                     termination = NavigationTermination.LOCATION_PERMISSION_REVOKED)
@@ -1249,7 +1254,7 @@ class NavigationController(
         }
         if (state.navigating && fix.gpsProviderEnabled == false) {
             invalidateRoute()
-            voice.stop()
+            if (voice.usesKore) kore.status("nav_stopped") else voice.stop()
             _ui.update {
                 it.copy(navigating = false, rerouting = false, error = text(R.string.voice_navigation_location_disabled),
                     termination = NavigationTermination.LOCATION_DISABLED)
@@ -1257,7 +1262,11 @@ class NavigationController(
             trackJob?.cancel()
             return
         }
-        if (!state.navigating || !fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) || route.shape.size < 2) return
+        if (!state.navigating) return
+        if (!fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) || route.shape.size < 2) {
+            if (voice.usesKore) kore.cancelTurn()
+            return
+        }
         val p = GeoPoint(fix.lat, fix.lon)
 
         // Match to the best segment near the last known position, preferring the direction of travel.
@@ -1295,16 +1304,10 @@ class NavigationController(
             return
         }
 
-        if (best.distanceM > RouteMatcher.offRouteM(speedMps, fix.accuracyM)) {
-            offRouteFixes++
-            if (offRouteFixes >= RouteMatcher.offRouteFixes(speedMps) && !state.rerouting && fix.fixAtMs >= nextRerouteAtMs) {
-                reroute(p)
-            }
-            return
-        }
         // A match far behind the last accepted one is a GPS jump or driving back along the road, not progress.
         // Counting it as off-route (rather than rewinding progress) keeps the greyed-out part of the route stable.
-        if (bestIdx < progressIndex - MATCH_BACK_TOLERANCE) {
+        if (best.distanceM > RouteMatcher.offRouteM(speedMps, fix.accuracyM) || bestIdx < progressIndex - MATCH_BACK_TOLERANCE) {
+            if (voice.usesKore) kore.cancelTurn()
             offRouteFixes++
             if (offRouteFixes >= RouteMatcher.offRouteFixes(speedMps) && !state.rerouting && fix.fixAtMs >= nextRerouteAtMs) {
                 reroute(p)
@@ -1322,6 +1325,7 @@ class NavigationController(
         val wrongWay = bearing != null && speedMps >= RouteMatcher.MIN_HEADING_SPEED && segmentM > 3.0 &&
             RouteMatcher.angleBetween(Geo.bearing(route.shape[bestIdx], route.shape[bestIdx + 1]), bearing) > WRONG_WAY_DEG
         if (wrongWay) {
+            if (voice.usesKore) kore.cancelTurn()
             wrongWayFixes++
             if (wrongWayFixes >= WRONG_WAY_FIXES) {
                 if (!wrongWayAnnounced) {
@@ -1344,8 +1348,8 @@ class NavigationController(
         val remaining = (route.distanceM - travelled).coerceAtLeast(0.0)
         lastRemainingM = remaining
         val plannedS = route.remainingTimeS(travelled)
-        val adjustment = if (fix.hasSpeed && (fix.accuracyM ?: 0) <= 30 && best.distanceM <= 30 &&
-            !wrongWay && !state.rerouting && !state.guidanceDegraded) {
+        val reliableMatch = (fix.accuracyM ?: 0) in 0..30 && best.distanceM <= 30 && !wrongWay && !state.rerouting
+        val adjustment = if (fix.hasSpeed && reliableMatch && !state.guidanceDegraded) {
             eta.adjustment(fix.fixAtMs, speedMps, travelled, plannedS)
         } else {
             eta.reset()
@@ -1371,6 +1375,40 @@ class NavigationController(
         val distToNext = (route.cumulative[maneuver.beginIndex.coerceAtMost(route.shape.lastIndex)] - travelled)
             .coerceAtLeast(0.0)
 
+        if (voice.usesKore) {
+            if (!reliableMatch || fix.accuracyM == null || state.approximateGuidance) {
+                kore.cancelTurn()
+            } else {
+                kore.onMatch(state, route, next, bestIdx, distToNext, fix, speedMps, miles())
+            }
+        } else {
+            speakTts(route, next, distToNext, speedMps, fix)
+        }
+
+        val (remainingS, historyDelayS) = remainingWithHistory(route, travelled, plannedS, adjustment)
+        _ui.update {
+            it.copy(
+                maneuverIndex = next,
+                progressIndex = bestIdx,
+                progressFraction = best.fraction,
+                stopsPassed = it.stopsPassed.coerceAtLeast(route.stopIndices.withIndex().count { (i, s) ->
+                    val stopAtM = route.cumulative[s.coerceIn(0, route.shape.lastIndex)]
+                    val beyondM = travelled - stopAtM
+                    (i in visitedStops && (beyondM > 0 || (stillSinceMs > 0L && fix.fixAtMs - stillSinceMs >= STOP_DWELL_MS))) || beyondM >= STOP_SKIPPED_M
+                }),
+                distToNextM = distToNext.toInt(),
+                remainingM = remaining.toInt(),
+                remainingS = remainingS,
+                etaDrift = plannedS > 0.0 && kotlin.math.abs(remainingS - plannedS) > plannedS * 0.2,
+                slowdownS = adjustment.coerceAtLeast(0),
+                slowdownFixMs = if (adjustment > 0 && speedMps >= 0.6) fix.fixAtMs else 0L,
+                historyDelayS = historyDelayS,
+            )
+        }
+    }
+
+    private fun speakTts(route: Route, next: Int, distToNext: Double, speedMps: Double, fix: LocationState) {
+        val maneuver = route.maneuvers[next]
         // A manoeuvre was just passed: on a long stretch say how far the road goes on ("continue for 2 km").
         if (lastNext in 1 until next) {
             val done = route.maneuvers[lastNext]
@@ -1406,36 +1444,19 @@ class NavigationController(
         }
         // "Reached" only at the stop itself, not hundreds of metres before it.
         if (maneuver.isStop && distToNext <= ARRIVAL_M && spoken.add(next * 10 + 2)) voice.speak(text(R.string.stop_arrived), SpeechPriority.NAVIGATION)
-
-        val (remainingS, historyDelayS) = remainingWithHistory(route, travelled, plannedS, adjustment)
-        _ui.update {
-            it.copy(
-                maneuverIndex = next,
-                progressIndex = bestIdx,
-                progressFraction = best.fraction,
-                stopsPassed = it.stopsPassed.coerceAtLeast(route.stopIndices.withIndex().count { (i, s) ->
-                    val stopAtM = route.cumulative[s.coerceIn(0, route.shape.lastIndex)]
-                    val beyondM = travelled - stopAtM
-                    (i in visitedStops && (beyondM > 0 || (stillSinceMs > 0L && fix.fixAtMs - stillSinceMs >= STOP_DWELL_MS))) || beyondM >= STOP_SKIPPED_M
-                }),
-                distToNextM = distToNext.toInt(),
-                remainingM = remaining.toInt(),
-                remainingS = remainingS,
-                etaDrift = plannedS > 0.0 && kotlin.math.abs(remainingS - plannedS) > plannedS * 0.2,
-                slowdownS = adjustment.coerceAtLeast(0),
-                slowdownFixMs = if (adjustment > 0 && speedMps >= 0.6) fix.fixAtMs else 0L,
-                historyDelayS = historyDelayS,
-            )
-        }
     }
 
     private fun arrive(state: NavUi, route: Route) {
-        // Valhalla's arrival sentence names the side ("your destination is on the right"); fall back to the plain text.
-        val spoken = if (state.finalDestination != null) text(R.string.stop_arrived)
-        else route.maneuvers.lastOrNull()?.verbal?.takeIf { it.isNotBlank() } ?: text(R.string.arrived)
-        voice.speak(spoken, SpeechPriority.NAVIGATION)
         trackJob?.cancel()
         invalidateRoute()
+        if (voice.usesKore) {
+            kore.arrive(state, route)
+        } else {
+            // Valhalla's arrival sentence names the side ("your destination is on the right").
+            val spoken = if (state.finalDestination != null) text(R.string.stop_arrived)
+            else route.maneuvers.lastOrNull()?.verbal?.takeIf { it.isNotBlank() } ?: text(R.string.arrived)
+            voice.speak(spoken, SpeechPriority.NAVIGATION)
+        }
         _ui.update { it.copy(navigating = false, arrived = true, rerouting = false, guidanceDegraded = false, remainingM = 0, remainingS = 0, distToNextM = 0, termination = NavigationTermination.ARRIVED) }
     }
 
@@ -1465,11 +1486,14 @@ class NavigationController(
         // Ask from where the vehicle will be when the answer comes, not where it was when it left the road.
         val from = leadPoint(at, location.value)
         _ui.update { it.copy(rerouting = true) }
+        val generation = invalidateRoute()
         if (!rerouteSpoken && !_ui.value.approximateGuidance) {
             rerouteSpoken = true
-            voice.speak(text(R.string.rerouting_voice), SpeechPriority.NAVIGATION)
+            if (voice.usesKore) {
+                // A cosmetic refresh is silent. Never replace a wrong-way warning with a status clip.
+                if (countFailures && !wrongWayAnnounced) kore.status("reroute")
+            } else voice.speak(text(R.string.rerouting_voice), SpeechPriority.NAVIGATION)
         }
-        val generation = invalidateRoute()
         val detour = _ui.value.finalDestination != null
         // On the way to a fuel stop the planned stops belong to the leg after it and stay as they are.
         val ahead = if (detour) _ui.value.stops else _ui.value.stops.drop(_ui.value.stopsPassed)
@@ -1498,6 +1522,7 @@ class NavigationController(
                     wrongWayFixes = 0
                     wrongWayAnnounced = false
                     spoken.clear()
+                    kore.reset()
                     lastNext = -1
                     visitedStops.clear()
                     markRouteComputed()
@@ -1509,7 +1534,9 @@ class NavigationController(
                         etaDrift = false, slowdownS = 0, slowdownFixMs = 0L, historyDelayS = 0) }
                     loadRouteHistory(route, generation)
                     // Back online: say once that the route is current again.
-                    if (wasDegraded) voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
+                    if (wasDegraded) {
+                        if (voice.usesKore) kore.status("updated") else voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
+                    }
                 }
                 .onFailure {
                     offRouteFixes = 0
@@ -1521,7 +1548,7 @@ class NavigationController(
                         _ui.update { it.copy(rerouting = false, guidanceDegraded = it.guidanceDegraded || degradedNow) }
                         // Told once: the old route stays on screen and guidance follows it; retries go on quietly.
                         if (degradedNow && !_ui.value.approximateGuidance) {
-                            voice.speak(text(R.string.reroute_unavailable_voice), SpeechPriority.NAVIGATION)
+                            if (voice.usesKore) kore.status("unavailable") else voice.speak(text(R.string.reroute_unavailable_voice), SpeechPriority.NAVIGATION)
                         }
                     } else {
                         // A language refresh is not a routing failure; it must not degrade route guidance.

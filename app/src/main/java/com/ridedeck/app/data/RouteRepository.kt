@@ -304,6 +304,12 @@ class RouteRepository(
 
 /** Valhalla `trip` to a [Route]; the legs of a multi-stop trip are joined into one continuous shape. */
 internal object TripParser {
+    // JSONObject.optInt silently truncates fractions and parses strings. Neither is a reliable direction.
+    internal fun code(value: Any?): Int {
+        val number = (value as? Number)?.toDouble() ?: return 0
+        return number.toInt().takeIf { it > 0 && it.toDouble() == number } ?: 0
+    }
+
     fun parse(trip: JSONObject, metresPerUnit: Double): Route {
         val legs = trip.getJSONArray("legs")
         val shape = ArrayList<GeoPoint>()
@@ -321,7 +327,7 @@ internal object TripParser {
                 val m = arr.getJSONObject(i)
                 val endOfLeg = i == arr.length() - 1
                 maneuvers += Maneuver(
-                    type = m.getInt("type"),
+                    type = code(m.get("type")),
                     instruction = InstructionText.sentence(m.optString("instruction")),
                     alert = InstructionText.clean(m.optString("verbal_transition_alert_instruction")),
                     verbal = InstructionText.clean(m.optString("verbal_pre_transition_instruction", m.optString("instruction"))),
@@ -329,7 +335,7 @@ internal object TripParser {
                     beginIndex = m.getInt("begin_shape_index") + offset,
                     timeS = m.optDouble("time", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     streetNames = m.optJSONArray("street_names")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
-                    roundaboutExit = m.optInt("roundabout_exit_count", 0),
+                    roundaboutExit = code(m.opt("roundabout_exit_count")),
                     postVerbal = InstructionText.clean(m.optString("verbal_post_transition_instruction")),
                     isStop = endOfLeg && !last,
                     sign = JunctionParser.sign(m.optJSONObject("sign")),

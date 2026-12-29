@@ -26,6 +26,10 @@ enum class SpeechPriority { MESSAGE, WEATHER, SPEED_LIMIT, NAVIGATION, SOS }
 
 /** Anything that can say a sentence out loud; lets the navigation logic run in plain unit tests. */
 interface Speaker {
+    val usesKore: Boolean get() = false
+    val guidanceRate: Float get() = 1f
+    fun speakKore(clips: List<String>) {}
+    fun stopKore() {}
     fun setSpeechRate(rate: Float) {}
     fun speak(text: String)
     /** Same as [speak]; implementations that queue use the priority, plain test doubles may ignore it. */
@@ -43,6 +47,8 @@ data class TtsFacts(
     val languageAvailable: Boolean? = null,
     /** Null means the network requirement could not be observed; never treat it as offline-ready. */
     val selectedVoiceRequiresNetwork: Boolean? = null,
+    /** Non-null when navigation uses local recordings instead of the system voice. */
+    val recordedGuidanceAvailable: Boolean? = null,
 )
 
 object TtsVoicePolicy {
@@ -80,24 +86,28 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        .setAudioAttributes(attributes)
-        .setOnAudioFocusChangeListener { change -> if (change < 0) stop() }
-        .build()
+    private var focusRequest: AudioFocusRequest? = null
 
     @Volatile private var ready = false
     @Volatile private var engineReady = false
     @Volatile private var closed = false
     /** The app's current guidance language, kept even while the engine is still initializing. */
     @Volatile private var languageTag = GuidanceLanguage.current(appContext)
+    override val usesKore: Boolean get() = !closed && GuidanceLanguage.languageCode(languageTag) == "tr"
+    // Also invalidate requests posted from a worker that have not yet reached SpeechSession.
+    @Volatile private var koreGeneration = 0L
+    @Volatile private var speechRate = Prefs.voiceSpeechRate(appContext)
+    override val guidanceRate: Float get() = speechRate
     @Volatile private var activeLanguageTag: String? = null
     /** Deferred while an SOS prompt plays so an app-language change never cuts an emergency message. */
     @Volatile private var pendingLanguageTag: String? = null
     private val initLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val _runtimeFacts = MutableStateFlow(TtsFacts())
+    private val recordedPack by lazy { KoreClips.installed(appContext.assets) }
+    private fun recordedAvailability() = if (usesKore) recordedPack else null
+    private val _runtimeFacts = MutableStateFlow(TtsFacts(recordedGuidanceAvailable = recordedAvailability()))
     val runtimeFacts: StateFlow<TtsFacts> = _runtimeFacts.asStateFlow()
-    private lateinit var tts: TextToSpeech
+    private val tts: TextToSpeech
 
     init {
         tts = TextToSpeech(context) { status -> mainHandler.post { initializeTts(status) } }
@@ -111,19 +121,16 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         val normalized = GuidanceLanguage.tag(tag)
         onMain {
             if (closed) return@onMain
-            languageTag = normalized
-            // A rapid second switch must replace the deferred target, not leave the previous one behind.
-            pendingLanguageTag = normalized
-            if (!engineReady) return@onMain
-            if (activeLanguageTag == normalized && ready) {
+            if (languageTag != normalized) {
+                koreGeneration++
+                languageTag = normalized
+                _runtimeFacts.value = _runtimeFacts.value.copy(recordedGuidanceAvailable = recordedAvailability())
                 pendingLanguageTag = null
-                return@onMain
+                // Recorded speech can be active even when TTS never initialized.
+                session.languageChanged()
             }
-            // Never flush an SOS message just because the driver changed the app language.
-            if (session.activePriority == SpeechPriority.SOS) return@onMain
-            pendingLanguageTag = null
-            session.stop()
-            applyTtsLanguage(normalized, persistSelection = false)
+            pendingLanguageTag = normalized.takeIf { engineReady && (activeLanguageTag != normalized || !ready) }
+            applyPendingLanguage()
         }
     }
 
@@ -133,7 +140,6 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         if (closed || !engineReady || session.activePriority != null) return
         pendingLanguageTag = null
         if (activeLanguageTag == pending && ready) return
-        session.stop()
         applyTtsLanguage(pending, persistSelection = false)
     }
 
@@ -142,7 +148,7 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         if (status != TextToSpeech.SUCCESS) {
             engineReady = false
             ready = false
-            _runtimeFacts.value = TtsFacts(engineInitialized = false)
+            _runtimeFacts.value = TtsFacts(engineInitialized = false, recordedGuidanceAvailable = recordedAvailability())
             runCatching { onVoices(emptyList()) }
             return@synchronized
         }
@@ -158,7 +164,7 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         if (runCatching { tts.setOnUtteranceProgressListener(progressListener); true }.getOrDefault(false).not()) {
             engineReady = false
             ready = false
-            _runtimeFacts.value = TtsFacts(engineInitialized = false)
+            _runtimeFacts.value = TtsFacts(engineInitialized = false, recordedGuidanceAvailable = recordedAvailability())
             runCatching { onVoices(emptyList()) }
             return@synchronized
         }
@@ -171,7 +177,7 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         val locale = Locale.forLanguageTag(tag)
         val languageCode = GuidanceLanguage.languageCode(tag)
         val languageReady = runCatching { tts.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
-        runCatching { tts.setSpeechRate(Prefs.voiceSpeechRate(appContext)) }
+        runCatching { tts.setSpeechRate(speechRate) }
 
         // Android exposes the voice list only after a successful init. Publish readiness before
         // using the same public selection API that settings changes use.
@@ -193,13 +199,18 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
             engineInitialized = true,
             languageAvailable = languageReady || voiceReady,
             selectedVoiceRequiresNetwork = activeVoiceRequiresNetwork,
+            recordedGuidanceAvailable = recordedAvailability(),
         )
         // A language switch must not overwrite the driver's explicit voice choice with a policy default.
-        if (voiceReady && persistSelection) Prefs.setVoiceTtsName(appContext, chosen?.name)
+        if (voiceReady && persistSelection) Prefs.setVoiceTtsName(appContext, chosen.name)
         runCatching { onVoices(if (ready) plan.voices.map { it.name } else emptyList()) }
     }
 
-    override fun setSpeechRate(rate: Float) { if (ready && !closed) runCatching { tts.setSpeechRate(rate.coerceIn(0.75f, 1.25f)) } }
+    override fun setSpeechRate(rate: Float) {
+        if (closed || !rate.isFinite()) return
+        speechRate = rate.coerceIn(0.75f, 1.25f)
+        if (ready) runCatching { tts.setSpeechRate(speechRate) }
+    }
 
     fun availableVoices(): List<String> = if (!ready || closed) emptyList() else runCatching {
         val code = GuidanceLanguage.languageCode(languageTag)
@@ -233,12 +244,49 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         return voiceReady
     }
 
+    private fun inCall(): Boolean = when (audio.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE -> true
+        else -> false
+    }
+
+    private fun requestFocus(): Boolean {
+        if (closed || inCall()) return false
+        lateinit var request: AudioFocusRequest
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener({ change ->
+                // A delayed focus loss from the previous prompt must not interrupt its replacement.
+                if (change < 0 && focusRequest === request) stop()
+            }, mainHandler)
+            .build()
+        val granted = runCatching {
+            audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(false)
+        if (granted) focusRequest = request
+        return granted
+    }
+
+    private fun abandonFocus() {
+        val request = focusRequest
+        focusRequest = null
+        if (request != null) runCatching { audio.abandonAudioFocusRequest(request) }
+        // Switch the TTS locale after SOS and before SpeechSession drains the new language's queue.
+        applyPendingLanguage()
+    }
+
+    private val kore: KorePlayer = KorePlayer(
+        prepare = { clips, rate -> KoreAudioTrack.prepare(appContext.assets, attributes, clips, rate) },
+        canPlay = { usesKore && !inCall() },
+        finished = ::finished,
+    )
     private var timeout: Runnable? = null
-    private val session = SpeechSession(
-        requestFocus = { runCatching { audio.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }.getOrDefault(false) },
-        abandonFocus = { runCatching { audio.abandonAudioFocusRequest(focusRequest) }; Unit },
-        speak = { text, id -> runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS }.getOrDefault(false) },
-        stopEngine = { if (ready) runCatching { tts.stop() }; Unit },
+    private val session: SpeechSession = SpeechSession(
+        requestFocus = ::requestFocus,
+        abandonFocus = ::abandonFocus,
+        playKore = { clips, id -> usesKore && kore.play(clips, speechRate, id) },
+        stopKorePlayer = kore::stop,
+        speak = { text, id -> ready && runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS }.getOrDefault(false) },
+        stopEngine = { if (ready) runCatching { tts.stop() } },
         changed = { id ->
             timeout?.let(mainHandler::removeCallbacks)
             timeout = null
@@ -258,7 +306,10 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
 
     private fun sessionTimeout(id: String) { session.timeout(id) }
 
-    fun suspendForCall(suspended: Boolean) = onMain { if (!closed) session.suspendForCall(suspended) }
+    fun suspendForCall(suspended: Boolean) = onMain {
+        if (suspended) koreGeneration++
+        if (!closed) session.suspendForCall(suspended)
+    }
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post { block() }
@@ -266,32 +317,42 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
 
     override fun speak(text: String) = speak(text, SpeechPriority.NAVIGATION)
 
+    override fun speakKore(clips: List<String>) {
+        val generation = koreGeneration
+        if (!usesKore || clips.isEmpty()) return
+        val phrase = clips.toList()
+        onMain {
+            if (generation == koreGeneration && usesKore && !inCall()) session.announceKore(phrase)
+        }
+    }
+
+    override fun stopKore() = onMain {
+        koreGeneration++
+        if (!closed) session.stopKore()
+    }
+
     override fun speak(text: String, priority: SpeechPriority) {
         if (Looper.myLooper() != Looper.getMainLooper()) { mainHandler.post { speak(text, priority) }; return }
         if (closed || text.isBlank()) return
         // A language change deferred behind SOS speech lands as soon as the line is free.
         applyPendingLanguage()
-        if (!ready) return
-        if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION || audio.mode == AudioManager.MODE_RINGTONE) return
+        if (priority == SpeechPriority.SOS) koreGeneration++
+        if (!ready || inCall()) {
+            // Even a device without a working TTS engine must silence guidance for SOS.
+            if (priority == SpeechPriority.SOS) session.stop()
+            return
+        }
         session.announce(text, priority)
     }
 
     private fun finished(id: String?) {
         // TTS reports completion on a binder thread; settle the bookkeeping on main.
-        onMain {
-            if (!closed) {
-                session.complete(id)
-                applyPendingLanguage()
-            }
-        }
+        onMain { if (!closed) session.complete(id) }
     }
 
-    override fun stop() {
-        onMain { if (!closed) stopOnMain() }
-    }
-
-    private fun stopOnMain() {
-        session.stop()
+    override fun stop() = onMain {
+        koreGeneration++
+        if (!closed) session.stop()
     }
 
     override fun shutdown() {
@@ -300,8 +361,8 @@ class Voice(context: Context, private val onVoices: (List<String>) -> Unit = {})
         }
         if (!shouldShutdown) return
         onMain {
-            stopOnMain()
             session.close()
+            kore.close()
             engineReady = false
             ready = false
             _runtimeFacts.value = TtsFacts(engineInitialized = false)

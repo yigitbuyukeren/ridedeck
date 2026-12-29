@@ -2,7 +2,7 @@
 
 Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS.md](RELEASE_READINESS.md) içindedir. Aşağıdaki tarihli kayıtlar yeniden çalıştırılmış test sonucu değildir.
 
-**Son güncelleme:** 2026-12-29
+**Son güncelleme:** 2026-12-30
 
 ## Güncel özet
 
@@ -11,6 +11,10 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Ürün kapsamı:** Tek genel araç profili `VehicleProfile.AUTO` kullanılır (Valhalla `auto` costing, 240 km/sa gösterge üst sınırı, 5,0 g kaza darbesi eşiği, 30 km/sa hareket eşiği, `crashNeedsTilt = false`, yalnız benzin durağı). RideDeck, CarPlay/Android Auto'dan ilham alan bağımsız bir Android araç içi sürüş panelidir; CarPlay veya Android Auto entegrasyonu/projeksiyonu değildir. Araç seçici yoktur; eski araç/asistan/widget verisi göç kodu kaldırılmıştır. Ayarlar 6 bölüme ayrılmıştır (Genel, Görünüm, Harita, Ses ve bildirimler, Güvenlik, İzinler ve sistem).
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
+
+## 2026-12-30 — Türkçe navigasyon sesi (henüz yayımlanmadı)
+
+[79 Kore kaydı](VOICE-TR.md) Türkçe yönlendirme için uygulamaya eklendi. Kayıtlar 24 kHz mono PCM, toplam 5.883.870 bayt. Seslendirme için ağ bağlantısı gerekmez. Cadde ve sokak adları sesli komutlara girmez. RideDeck API 35 emülatöründe ayrı test kimliğiyle çalışan `KorePlaybackTest` mesafe ve dönüş kaydının Android AudioTrack üzerinde tamamlandığını doğruladı. Fiziksel araç ve Bluetooth çıkışı bu testin kapsamı dışındadır.
 
 ## 2026-12-29 — Müzik oturumu yokken (henüz yayımlanmadı)
 

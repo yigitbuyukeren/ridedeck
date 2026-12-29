@@ -2,7 +2,13 @@
 
 **Üretim için tek liste aşağıdaki 79 kayıttır.** 32 mesafe, 22 manevra, 14 döner kavşak, 1 bağlaç, 6 varış ve 4 durum kaydı. V1 ve v2 üretim listeleri ile 33 bekleyen öneri bu sürümde kullanılmaz.
 
-Amaç sürücüye karar anında kısa bir yol tarifi vermek. Ek harita sorgusu, yeni servis veya hesap gerekmiyor. Bu belge kayıt metinlerini ve seçim koşullarını tanımlar. Uygulamanın mevcut sistem TTS davranışını değiştirmez.
+Türkçe navigasyon bu kayıtları uygulama paketinden çalar. Yeni servis, hesap veya ek harita sorgusu gerekmez. Rota hesabı yine çevrimiçi çalışır. İngilizce yönlendirme ve bağımsız uyarılar sistem TTS'ini kullanır.
+
+## Uygulama
+
+- [KoreGuidance](../app/src/main/java/com/ridedeck/app/data/KoreGuidance.kt) manevra kodundan ve rota durumundan kayıtları seçer. Kullanıcının konuşma hızı ayarı yavaşsa birleşik komuta ve son tekrara ayrılan süre uzar.
+- [KoreClips](../app/src/main/java/com/ridedeck/app/data/KoreClips.kt) kayıtları tek tamponda birleştirir. Mesafeden sonra 5 ms, “ardından”dan önce 258 ms boşluk vardır. Her [kayıt](../app/src/main/assets/kore-tr) başlıksız, tek kanallı, 24 kHz, işaretli 16 bit küçük sonlu PCM'dir. Kayıt değiştiğinde dizindeki bayt sayısını ve CRC32 değerini yenileyin. Eksik veya bozuk parça tüm anonsu iptal eder.
+- [KorePlayer](../app/src/main/java/com/ridedeck/app/data/KorePlayer.kt) sesi arka planda hazırlar. Android AudioTrack, sistem sesleriyle aynı öncelik ve ses odağı kurallarını izler. SOS, görüşme, dil değişimi ve rota iptali eski anonsun yeniden başlamasına izin vermez.
 
 ## Okuma
 
@@ -118,4 +124,4 @@ Her satırın yalnız **Metin** sütununu okutun. Kimlik dosya adıdır, örneğ
 | Yalnız cadde adı değişiyor | Sessiz |
 | Kavşakta çıkış anı doğrulanmadı | Sessiz |
 
-**Dinleme kontrolü.** İlk iki örnekte “sonra” ve “ardından” birleşimlerini dinleyin. Toplu üretimden önce hece kesilmesini, vurgu ve duraklamaları kontrol edin. Dosya süreleri ancak üretimden sonra ölçülebilir.
+**Dinleme kontrolü.** Kayıt değiştiğinde ilk iki örnekte “sonra” ve “ardından” birleşimlerini, hece kesilmesini ve ses düzeyini kontrol edin. `KoreClipsTest` listedeki her dosyayı ve iki birleşimin örnek düzeyindeki sırasını, `KorePlaybackTest` Android'de ses tamponunun sonuna kadar çalındığını sınar.

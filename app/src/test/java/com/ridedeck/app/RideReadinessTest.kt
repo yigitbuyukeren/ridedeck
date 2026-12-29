@@ -195,6 +195,17 @@ class RideReadinessTest {
     }
 
     @Test
+    fun localDirectionsDoNotDependOnTheSystemSpeechEngineOrNetwork() {
+        for (installed in listOf(true, false)) {
+            val item = RideReadinessAssessment.assess(RideReadinessInput(
+                internet = ConnectivityStatus.OFFLINE,
+                tts = TtsFacts(engineInitialized = !installed, recordedGuidanceAvailable = installed),
+            )).item(ReadinessKind.VOICE)
+            assertEquals(if (installed) ReadinessStatus.READY else ReadinessStatus.MISSING, item.status)
+        }
+    }
+
+    @Test
     fun ttsUsesEngineLanguageAndVoiceNetworkFacts() {
         val languageMissing = RideReadinessAssessment.assess(
             RideReadinessInput(tts = TtsFacts(engineInitialized = true, languageAvailable = false))
