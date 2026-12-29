@@ -164,6 +164,23 @@ class NavigationControllerTest {
     }
 
     @Test
+    fun sustainedSlowProgressChangesEtaOnceAndUnknownSpeedClearsTheEstimate() {
+        startGuidance()
+        for (s in 1..75) {
+            clock += 999
+            location.value = fixAt(Geo.offset(start, 0.0, s * 3.0)).copy(speedKmh = 11)
+        }
+        val slow = nav.ui.value
+        assertTrue(slow.slowdownS in 170..180)
+        assertEquals(location.value.fixAtMs, slow.slowdownFixMs)
+        assertEquals(slow.remainingM / 10 + slow.slowdownS, slow.remainingS)
+        location.value = fixAt(Geo.offset(start, 0.0, 228.0)).copy(hasSpeed = false)
+        assertEquals(0, nav.ui.value.slowdownS)
+        assertEquals(0L, nav.ui.value.slowdownFixMs)
+        assertTrue(nav.ui.value.navigating)
+    }
+
+    @Test
     fun aLongGpsGapOnADenseRouteDoesNotTriggerAReroute() {
         // 10 m segments, 2 km long: 80 segments cover only 800 m, a 60 s tunnel at 50 km/h covers 830 m.
         val dense = (0 until 201).map { GeoPoint(start.lat + it * (STEP / 10), start.lon) }

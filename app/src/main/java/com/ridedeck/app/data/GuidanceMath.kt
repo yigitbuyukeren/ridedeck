@@ -26,55 +26,51 @@ object PromptSchedule {
 }
 
 /**
- * Arrival time that follows the drive. The routing service's time assumes free-flowing traffic; once a minute of
- * driving has been observed, the remaining time is taken from a blend of the planned speed over the rest of the
- * route and the speed actually driven lately (an exponential average, frozen while standing still so a red light
- * does not drag the estimate down).
+ * Compare time spent moving with the time budget for the *same* stretch. An urban approach
+ * before a motorway need not mean slow traffic. Never extrapolate over the whole journey.
  */
-class EtaEstimator(
-    private val tauS: Double = TAU_S,
-    private val minObservedS: Double = MIN_OBSERVED_S,
-    private val plannedWeight: Double = PLANNED_WEIGHT,
-) {
-    private var measuredMps = 0.0
-    private var observedS = 0.0
+internal class EtaEstimator {
+    private data class Sample(val movingMs: Long, val distanceM: Double, val plannedS: Double)
+    private val samples = ArrayDeque<Sample>()
     private var lastAtMs = 0L
+    private var lastMovingMs = 0L
+    private var adjustmentS = 0
 
-    fun onFix(tMs: Long, speedMps: Double) {
-        if (lastAtMs == 0L || tMs <= lastAtMs || tMs - lastAtMs > GAP_RESET_MS) { lastAtMs = tMs; return }
-        val dt = (tMs - lastAtMs) / 1000.0
+    fun reset() {
+        samples.clear()
+        lastAtMs = 0L
+        lastMovingMs = 0L
+        adjustmentS = 0
+    }
+
+    /** Seconds to add to the plan. The window advances only on reliable moving fixes. */
+    fun adjustment(tMs: Long, speedMps: Double, travelledM: Double, plannedS: Double): Int {
+        val dt = tMs - lastAtMs
+        if (dt !in 1..5_000L) reset()
         lastAtMs = tMs
-        if (speedMps < STILL_MPS) return // frozen while stopped
-        val alpha = dt / (tauS + dt)
-        measuredMps = if (observedS == 0.0) speedMps else measuredMps + alpha * (speedMps - measuredMps)
-        observedS += dt
-    }
-
-    /** Seconds to go for [remainingM] when the plan says [plannedS]; the plan alone until enough driving was seen. */
-    fun remainingS(remainingM: Double, plannedS: Double): Int {
-        if (remainingM <= 0.0) return 0
-        if (plannedS <= 0.0 || observedS < minObservedS || measuredMps < STILL_MPS) return plannedS.toInt()
-        val plannedMps = remainingM / plannedS
-        val blended = plannedWeight * plannedMps + (1 - plannedWeight) * measuredMps
-        return (remainingM / blended).toInt()
-    }
-
-    /** True when the drive is so far off the plan (slower or faster) that the card should say so. */
-    fun drifts(remainingM: Double, plannedS: Double): Boolean {
-        if (plannedS <= 0.0) return false
-        val ours = remainingS(remainingM, plannedS)
-        return kotlin.math.abs(ours - plannedS) / plannedS > DRIFT_FRACTION
-    }
-
-    fun reset() { measuredMps = 0.0; observedS = 0.0; lastAtMs = 0L }
-
-    companion object {
-        const val TAU_S = 60.0
-        const val MIN_OBSERVED_S = 60.0
-        const val PLANNED_WEIGHT = 0.6
-        const val DRIFT_FRACTION = 0.2
-        const val STILL_MPS = 1.4
-        const val GAP_RESET_MS = 30_000L
+        if (speedMps < 0.6) return adjustmentS
+        val last = samples.lastOrNull()
+        if (last != null && (tMs - lastMovingMs > 30_000 ||
+                travelledM - last.distanceM !in -15.0..(15.0 + dt * 0.07))) {
+            samples.clear()
+            adjustmentS = 0
+        }
+        lastMovingMs = tMs
+        val movingMs = samples.lastOrNull()?.let { it.movingMs + dt } ?: 0L
+        samples.addLast(Sample(movingMs, travelledM, plannedS))
+        while (samples.size > 1 && movingMs - samples[1].movingMs >= 90_000L) samples.removeFirst()
+        val first = samples.first()
+        val elapsed = (movingMs - first.movingMs) / 1000.0
+        val budget = first.plannedS - plannedS
+        if (elapsed < 60 || travelledM - first.distanceM < 60 || budget <= 0 || plannedS <= 0) {
+            adjustmentS = 0
+            return 0
+        }
+        val ratio = elapsed / budget
+        // Blend half of the observed difference into at most five minutes of driving.
+        val change = (ratio - 1.0).coerceIn(-0.5, 2.0) * 0.5 * min(plannedS, 300.0)
+        adjustmentS = change.coerceAtMost(180.0).toInt()
+        return adjustmentS
     }
 }
 

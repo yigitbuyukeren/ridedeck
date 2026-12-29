@@ -48,6 +48,9 @@ data class NavUi(
     val guidanceDegraded: Boolean = false,
     /** The arrival time differs from the plan by more than a fifth: the ride is much slower or faster than planned. */
     val etaDrift: Boolean = false,
+    /** Extra time already included in the ETA, based solely on the current matched drive. */
+    val slowdownS: Int = 0,
+    val slowdownFixMs: Long = 0L,
     val arrived: Boolean = false,
     val maneuverIndex: Int = 0,
     /** Matched position on [route]: segment index and fraction along it; the map greys out what lies behind. */
@@ -904,6 +907,7 @@ class NavigationController(
                 cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false,
                 progressIndex = startIndex, progressFraction = 0.0,
                 remainingM = remaining.toInt(), remainingS = remainingS,
+                etaDrift = false, slowdownS = 0, slowdownFixMs = 0L,
                 termination = NavigationTermination.NONE)
         }
         if (startIndex == 0) route.maneuvers.firstOrNull()?.let { first ->
@@ -1057,6 +1061,7 @@ class NavigationController(
             _ui.update { it.copy(rerouting = false, error = text(reason)) }
             return false
         }
+        eta.reset()
         progressIndex = check.startIndex
         resetArrivalProgress()
         offRouteFixes = 0
@@ -1065,6 +1070,7 @@ class NavigationController(
         _ui.update {
             it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false, error = null,
                 stops = request.stopsAhead, stopsPassed = 0,
+                etaDrift = false, slowdownS = 0, slowdownFixMs = 0L,
                 progressIndex = progressIndex, progressFraction = 0.0,
                 maneuverIndex = route.maneuvers.indexOfFirst { step -> step.beginIndex > progressIndex }
                     .takeIf { index -> index >= 0 } ?: route.maneuvers.lastIndex,
@@ -1240,8 +1246,14 @@ class NavigationController(
             best.fraction * (route.cumulative[bestIdx + 1] - route.cumulative[bestIdx])
         val remaining = (route.distanceM - travelled).coerceAtLeast(0.0)
         lastRemainingM = remaining
-        eta.onFix(fix.fixAtMs, speedMps)
         val plannedS = route.remainingTimeS(travelled)
+        val adjustment = if (fix.hasSpeed && (fix.accuracyM ?: 0) <= 30 && best.distanceM <= 30 &&
+            !wrongWay && !state.rerouting && !state.guidanceDegraded) {
+            eta.adjustment(fix.fixAtMs, speedMps, travelled, plannedS)
+        } else {
+            eta.reset()
+            0
+        }
 
         if (remaining <= ARRIVAL_M) {
             arrive(state, route)
@@ -1310,8 +1322,10 @@ class NavigationController(
                 }),
                 distToNextM = distToNext.toInt(),
                 remainingM = remaining.toInt(),
-                remainingS = eta.remainingS(remaining, plannedS),
-                etaDrift = eta.drifts(remaining, plannedS),
+                remainingS = (plannedS.toInt() + adjustment).coerceAtLeast(0),
+                etaDrift = kotlin.math.abs(adjustment) > plannedS * 0.2,
+                slowdownS = adjustment.coerceAtLeast(0),
+                slowdownFixMs = if (adjustment > 0 && speedMps >= 0.6) fix.fixAtMs else 0L,
             )
         }
     }
@@ -1388,9 +1402,12 @@ class NavigationController(
                     lastNext = -1
                     visitedStops.clear()
                     markRouteComputed()
+                    eta.reset()
                     val wasDegraded = _ui.value.guidanceDegraded
                     _ui.update { it.copy(route = route, stops = ahead, stopsPassed = 0, rerouting = false, guidanceDegraded = false,
-                        error = null, progressIndex = 0, progressFraction = 0.0) }
+                        error = null, progressIndex = 0, progressFraction = 0.0,
+                        remainingM = route.distanceM.toInt(), remainingS = route.durationS.toInt(),
+                        etaDrift = false, slowdownS = 0, slowdownFixMs = 0L) }
                     // Back online: say once that the route is current again.
                     if (wasDegraded) voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
                 }

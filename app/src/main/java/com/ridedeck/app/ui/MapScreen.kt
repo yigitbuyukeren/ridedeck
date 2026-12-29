@@ -144,6 +144,9 @@ import com.ridedeck.app.data.NavigationController
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteDrawing
+import com.ridedeck.app.data.TripRecorder
+import com.ridedeck.app.data.IstanbulTraffic
+import androidx.compose.runtime.key
 import com.ridedeck.app.data.RouteOptions
 import android.text.format.DateFormat
 import java.util.Date
@@ -304,6 +307,7 @@ fun MapScreen(
     onUndoClearRecents: (List<Place>) -> Unit = {},
     onGrantLocation: () -> Unit = {},
     mapFallback: MapFallback? = null,
+    history: TripRecorder? = null,
 ) {
     val ui by nav.ui.collectAsStateWithLifecycle()
     val fuel by nav.fuel.collectAsStateWithLifecycle()
@@ -573,14 +577,19 @@ fun MapScreen(
                         },
                     )
                 }
+                val uncovered = !online && herePoint != null &&
+                    !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, herePoint)
                 MapStatusChips(
                     rerouting = ui.rerouting,
                     degraded = ui.guidanceDegraded,
                     error = ui.error,
                     navigating = ui.navigating,
                     idleError = !searchPanelShowing,
+                    slowdownS = if (ui.turnByTurn && ui.slowdownS >= 60 && ui.slowdownFixMs == me.fixAtMs &&
+                        ui.slowdownFixMs > 0 && roadEvent == null && !uncovered && locationIssue == null &&
+                        me.hasFreshFix(rememberNowMs(1000).value, SystemClock.elapsedRealtime())) ui.slowdownS else 0,
                 )
-                if (!online && herePoint != null && !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, herePoint)) {
+                if (uncovered) {
                     Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
                 }
             },
@@ -655,6 +664,18 @@ fun MapScreen(
                 }
                 ui.route != null -> RouteCard(
                     ui, options, onOptions = { if (!locked) nav.setOptions(it) },
+                    comparison = {
+                        val route = ui.route
+                        if (route != null && !locked && !ui.loading && !ui.cachedPreview) {
+                            if (remember(route) { IstanbulTraffic.relevant(route) }) {
+                                key(route) { IstanbulTrafficPanel() }
+                            }
+                            if (history != null && !ui.approximatePreview && route.distanceM >= 500) {
+                                val version by history.version.collectAsStateWithLifecycle()
+                                key(route, version) { HistoryComparison { history.compareHistory(route) } }
+                            }
+                        }
+                    },
                     canOpenExternal = !locked,
                     locked = locked,
                     onStart = { if (!locked) onStartNavigation() },
@@ -1060,6 +1081,7 @@ internal fun RouteCard(
     externalNavApps: List<NavApp>? = null,
     locked: Boolean = false,
     onRefreshPreview: () -> Unit = {},
+    comparison: @Composable () -> Unit = {},
 ) {
     val route = ui.route ?: return
     val context = LocalContext.current
@@ -1218,6 +1240,7 @@ internal fun RouteCard(
                     OptionChip(stringResource(R.string.debug_sim_4x), false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
                 }
             }
+            comparison()
             if (ahead.size < 3 && canOpenExternal && !ui.cachedPreview && !locked) OptionChip(stringResource(R.string.add_stop), false, onAddStop, Modifier.fillMaxWidth())
           }
             if (!locked) BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1966,11 +1989,16 @@ internal fun MapStatusChips(
     navigating: Boolean,
     /** True when the idle panels without their own error line (preview, chooser, fuel) are showing. */
     idleError: Boolean = false,
+    slowdownS: Int = 0,
 ) {
     when {
         rerouting -> Chip(stringResource(R.string.rerouting_chip), DeckColors.Orange)
         degraded -> Chip(stringResource(R.string.reroute_unavailable_chip), DeckColors.Red)
         error != null && (navigating || idleError) -> Chip(error, DeckColors.Orange)
+        navigating && slowdownS >= 60 -> Chip(
+            stringResource(R.string.route_current_slowdown, formatDuration(LocalContext.current, slowdownS)),
+            DeckColors.Orange,
+        )
     }
 }
 

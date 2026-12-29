@@ -72,20 +72,35 @@ class GuidanceMathTest {
     @Test
     fun etaFollowsTheRiddenSpeedAfterAMinuteAndFreezesAtStops() {
         val eta = com.ridedeck.app.data.EtaEstimator()
-        // Plan: 10 km in 600 s (16.7 m/s). Nothing observed yet: the plan.
-        assertEquals(600, eta.remainingS(10_000.0, 600.0))
         var t = 0L
-        // Driving at half the planned speed for 90 s.
-        repeat(90) { t += 1000; eta.onFix(t, 8.33) }
-        val slow = eta.remainingS(10_000.0, 600.0)
-        assertTrue("$slow", slow in 740..760) // 0.6×16.7 + 0.4×8.33 = 13.3 m/s → 750 s
-        assertTrue(eta.drifts(10_000.0, 600.0))
-        // A two-minute red light changes nothing.
-        repeat(120) { t += 1000; eta.onFix(t, 0.0) }
-        assertEquals(slow, eta.remainingS(10_000.0, 600.0))
-        // Back at the planned pace the estimate converges within a couple of minutes.
-        repeat(180) { t += 1000; eta.onFix(t, 16.7) }
-        assertTrue(!eta.drifts(10_000.0, 600.0))
+        var travelled = 0.0
+        fun fix(speed: Double): Int {
+            t += 1000
+            travelled += speed
+            return eta.adjustment(t, speed, travelled, 600 - travelled / 16.66)
+        }
+        repeat(60) { assertEquals(0, fix(8.33)) }
+        repeat(29) { fix(8.33) }
+        val slow = fix(8.33)
+        assertTrue(slow in 149..151)
+        repeat(120) { assertEquals(slow, fix(0.0)) }
+        repeat(180) { assertEquals(0, fix(16.66)) }
+    }
+
+    @Test fun delayIsLocalEvenOnALongTripAndDropsAfterAGap() {
+        val eta = com.ridedeck.app.data.EtaEstimator()
+        fun fix(s: Int) = eta.adjustment(s * 1000L, 2.0, s * 2.0, 7200 - s * 0.2)
+        repeat(60) { fix(it + 1) }
+        assertEquals(180, fix(61))
+        assertEquals(0, fix(80))
+        assertEquals(0, fix(79))
+    }
+
+    @Test fun slowStreetBeforeMotorwayAndIsolatedRedLightDoNotImplyDelay() {
+        val eta = com.ridedeck.app.data.EtaEstimator()
+        // The remaining route is fast, but this 5 m/s approach is exactly on schedule.
+        for (s in 1..100) assertEquals(0, eta.adjustment(s * 1000L, 5.0, s * 5.0, 600.0 - s))
+        for (s in 101..160) assertEquals(0, eta.adjustment(s * 1000L, 0.0, 500.0, 500.0))
     }
 
     @Test

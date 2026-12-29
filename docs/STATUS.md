@@ -12,6 +12,13 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 - **Çevrimdışı harita:** Yeni çevrimdışı indirmeler sağlayıcı uyumluluğu doğrulanana kadar durduruldu; önceden indirilmiş alanlar korunur.
 - **Açık kapılar:** Release varyantı/ABI/imza paketi, 16 KB runtime, tam instrumentation matrisi, fiziksel cihaz, gerçek sürüş/GPS, gerçek SMS/arama/Bluetooth ses (eller serbest), Doze/OEM, fiziksel kilit ekranı, pil/ısı/jank, bağımlılık doğrulaması, mağaza/Data safety ve sağlayıcı toplam kotası **UNVERIFIED/OPEN**; kamuya açık 1.0 kararı **NO-GO**. Güncel tablo: [RELEASE_READINESS.md](RELEASE_READINESS.md).
 
+## 2026-12-29 — Trafik ve varış tahmini (henüz yayımlanmadı)
+
+- **Sürüş** · Güncel ilerleme, geçilen kesimin planlanan süresiyle karşılaştırılıyor. Son 60–90 hareket saniyesi tahmini en fazla beş dakikalık bölümde etkiliyor. Ek süre üç dakikayla sınırlı.
+- **Dururken** · Önizlemede isteğe bağlı geçmiş karşılaştırması ilk 10 km içinde en az üç farklı günde eşleşen 500 metrelik kesimleri kullanıyor. Kayıtlar cihazda kalıyor. İstanbul çevresinde İBB şehir endeksi ayrı bir düğmeyle sorgulanıyor. Bu sorguya rota ve konum eklenmiyor.
+- **Doğrulama** · 972 debug JVM testi ve Android API 35 emülatöründe 6 navigasyon paneli testi geçti. Panel testlerinde örnek veri kullanıldı. İBB servisinin anahtarsız JSON yanıtı ayrıca HTTP üzerinden doğrulandı.
+- **Sınırlar** · İlerideki yol kesimlerine ait canlı hız ve olay akışı yok. Otomatik trafik yönlendirmesi yapılmıyor. Gerçek sürüşte tahmin doğruluğu, fiziksel cihaz ve uygulamadan canlı İBB sorgusu henüz doğrulanmadı.
+
 ## 2026-12-29 — Navigasyon panelleri (henüz yayımlanmadı)
 
 - **Sürüş** · Sağ ve sol dönüşlerde kalın, kavisli ok kullanılıyor. Mesafenin sayısı biriminden büyük. Yaklaşma çizgisi ilk dönüşe ait bölümde, sonraki manevra ayrı bir satırda. Yolculuk özeti sığdığı yerde varış, süre ve kalan mesafeyi ayrı sütunlara ayırıyor.

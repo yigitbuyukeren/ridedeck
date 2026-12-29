@@ -35,6 +35,7 @@ Aşağıdaki servisler anahtarsız genel hizmetlerdir; RideDeck'in kendi sunucus
 - Yol, adres, benzinlik ve hız limiti verisi: OpenStreetMap katkıda bulunanları (ODbL 1.0).
 - Harita karoları ve stilleri: OpenFreeMap ve OpenMapTiles.
 - Hava durumu: Open-Meteo.
+- İstanbul geneli trafik endeksi, İstanbul Büyükşehir Belediyesi Ulaşım Dairesi Başkanlığı. Atıf 4.0 Uluslararası (CC BY 4.0) kapsamında lisanslanan kamu sektörü bilgilerini içerir. Endeks değeri değiştirilmeden son güncel kayıt gösterilir. https://data.ibb.gov.tr/dataset/trafik-indeks-degeri-web-servisi · https://data.ibb.gov.tr/license
 - Kullanıcı yolculuk kayıtları, ayarlar ve kayıtlı yerler: yalnız cihazda; RideDeck'e ait hesap, analitik veya backend yoktur.
 
 Sorular ve lisans bildirimleri için proje deposundaki issue kanalını kullanabilirsiniz: https://github.com/yigitbuyukeren/ridedeck

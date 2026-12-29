@@ -31,7 +31,7 @@ While stopped with a route active, select a station along the way and tap **Calc
 
 Start with location. Grant notification access if you want media controls or message readouts. Contacts and calling features need their own permissions, and some require RideDeck to be the default phone app.
 
-Trip history and saved places stay on the device. Map tiles, search terms, route points and location-based queries go to third-party services, which can see your IP address. RideDeck uses MapLibre, OpenStreetMap data, OpenFreeMap, Nominatim and Valhalla. See [data sources and licences](NOTICE).
+Trip history and saved places stay on the device. Map tiles, search terms, route points and location-based queries go to third-party services, which can see your IP address. On request, RideDeck checks the citywide Istanbul traffic index with İBB. This sends no coordinates. İBB can see your IP address. RideDeck uses MapLibre, OpenStreetMap data, OpenFreeMap, Nominatim and Valhalla. See [data sources and licences](NOTICE).
 
 **Offline limits.** You can view a recorded GPS track even if the map fails to load. Routing and rerouting require internet access. Previously downloaded areas are kept, but new map downloads are paused.
 

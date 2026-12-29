@@ -176,6 +176,11 @@ class TripRecorder(
     /** Historical name for [deleteAllTrips]; kept so existing callers keep working. */
     suspend fun deleteAll(): Boolean = deleteAllTrips()
 
+    // An optional read must not block the recorder mutex or turn a read error into a recording failure.
+    internal suspend fun compareHistory(route: Route): RouteHistory? = withContext(Dispatchers.IO) {
+        compareRouteHistory(route, store.trips(), store::points, System.currentTimeMillis())
+    }
+
     suspend fun trips(): List<Trip> = mutex.withLock {
         var result = emptyList<Trip>()
         storageAction { result = withContext(io) { store.trips() } }

@@ -32,6 +32,8 @@ import com.ridedeck.app.data.NavUi
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
+import com.ridedeck.app.data.RouteHistory
+import com.ridedeck.app.data.IstanbulIndex
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -81,6 +83,50 @@ class NavigationPanelDesignTest {
             .assertWidthIsAtLeast(64.dp).assertHeightIsAtLeast(64.dp)
             .performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, stops) }
+    }
+
+    @Test fun historyIsReadOnlyOnDemandAndShowsTheMatchingSection() {
+        var reads = 0
+        render(340.dp, 210.dp) {
+            HistoryComparison {
+                reads++
+                RouteHistory(500, 4, 120)
+            }
+        }
+        compose.runOnIdle { assertEquals(0, reads) }
+        compose.onNodeWithTag("map-history-compare").assertHeightIsAtLeast(64.dp).performClick()
+        compose.onNode(hasTestTag("map-history-result") and hasText(formatDistance(500), substring = true))
+            .assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, reads) }
+    }
+
+    @Test fun cityIndexRequiresATapAndShowsTheActualValue() {
+        var calls = 0
+        render(340.dp, 260.dp) {
+            androidx.compose.foundation.layout.Column {
+                IstanbulTrafficPanel {
+                    calls++
+                    IstanbulIndex(54, System.currentTimeMillis() - 2000)
+                }
+            }
+        }
+        compose.runOnIdle { assertEquals(0, calls) }
+        compose.onNodeWithTag("map-istanbul-request").assertHeightIsAtLeast(64.dp).performClick()
+        compose.onNode(hasTestTag("map-istanbul-result") and hasText("54/99", substring = true))
+            .assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, calls) }
+    }
+
+    @Test fun reroutingTakesPrecedenceOverTheLocalSlowdown() {
+        val rerouting = mutableStateOf(false)
+        render(320.dp, 180.dp) {
+            MapStatusChips(rerouting.value, false, null, true, slowdownS = 120)
+        }
+        val delay = compose.onNode(hasText(formatDuration(compose.activity, 120), substring = true))
+        delay.assertIsDisplayed()
+        compose.runOnIdle { rerouting.value = true }
+        delay.assertDoesNotExist()
+        compose.onNodeWithTag("map-status-chip").assertIsDisplayed()
     }
 
     @Test fun previewChoicesPairDurationWithDistanceAndSwitchBothWays() {

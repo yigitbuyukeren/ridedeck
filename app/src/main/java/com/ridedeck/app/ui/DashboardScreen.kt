@@ -387,6 +387,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         onStartNavigation = startNavigation,
                         onContinueNavigation = continueNavigation,
                         nav = vm.nav,
+                        history = vm.trips.takeIf { recordTrips },
                         locationState = vm.locationState,
                         mapFallback = mapFallback,
                         speedKmh = gps.speedKmh,
