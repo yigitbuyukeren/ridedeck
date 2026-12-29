@@ -19,9 +19,4 @@
     <string name="route_history_no_slowdown">No recurring delay of a minute or more on the matched stretches. Based on saved drives.</string>
     <string name="route_history_start">Start</string>
     <string name="route_history_slowdown">Past drives · Days compared (%1$d) · Allow about %4$s extra for the stretch from %2$s to %3$s. Not included in ETA.</string>
-    <string name="istanbul_request">Check Istanbul traffic (İBB)</string>
-    <string name="istanbul_loading">Checking the city index…</string>
-    <string name="istanbul_missing">Current Istanbul index unavailable.</string>
-    <string name="istanbul_index">Istanbul citywide · %1$d/99 at %2$s local time. Higher means heavier traffic. Does not affect ETA.</string>
-    <string name="istanbul_license">İBB Open Data · CC BY 4.0</string>
 </resources>

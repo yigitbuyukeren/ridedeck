@@ -19,9 +19,4 @@
     <string name="route_history_no_slowdown">Geçmiş sürüşlerde eşleşen kesimlerde bir dakika veya daha uzun tekrarlayan gecikme görülmedi.</string>
     <string name="route_history_start">Başlangıç</string>
     <string name="route_history_slowdown">Geçmiş sürüşler (%1$d gün) · Rotanın %2$s – %3$s bölümünde yaklaşık %4$s gecikme beklenebilir. Varış süresine eklenmedi.</string>
-    <string name="istanbul_request">İstanbul trafiğine bak (İBB)</string>
-    <string name="istanbul_loading">Şehir endeksi alınıyor…</string>
-    <string name="istanbul_missing">Güncel İstanbul endeksi alınamadı.</string>
-    <string name="istanbul_index">İstanbul geneli · %2$s itibarıyla %1$d/99. Yüksek değer daha yoğun trafik demek. Varış süresini etkilemez.</string>
-    <string name="istanbul_license">İBB Açık Veri · CC BY 4.0</string>
 </resources>

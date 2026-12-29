@@ -32,8 +32,6 @@
     <string name="speed_trips_hint">Yolculuklar ›</string>
     <string name="speed_trips_action">Yolculuk geçmişini aç</string>
     <string name="phone_perm_denied_body">Kişiler izni kalıcı olarak reddedildi. İzin vermek için sistem ayarlarını açın.</string>
-    <string name="debug_sim_1x">Simüle et (x1)</string>
-    <string name="debug_sim_4x">Simüle et (x4)</string>
     <string name="unit_m">m</string>
     <string name="unit_ft">ft</string>
     <string name="unit_km">km</string>

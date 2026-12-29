@@ -15,7 +15,6 @@ import com.ridedeck.app.data.SpeedLimitMath
 import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.CameraPlan
 import com.ridedeck.app.data.MapFallback
-import com.ridedeck.app.data.DebugSim
 import com.ridedeck.app.data.DetourContext
 import com.ridedeck.app.data.DetourQuoteUi
 import com.ridedeck.app.data.DetourStatus
@@ -145,7 +144,6 @@ import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteDrawing
 import com.ridedeck.app.data.TripRecorder
-import com.ridedeck.app.data.IstanbulTraffic
 import androidx.compose.runtime.key
 import com.ridedeck.app.data.RouteOptions
 import android.text.format.DateFormat
@@ -668,14 +666,11 @@ fun MapScreen(
                     ui, options, onOptions = { if (!locked) nav.setOptions(it) },
                     comparison = {
                         val route = ui.route
-                        if (route != null && !locked && !ui.loading && !ui.cachedPreview) {
-                            if (remember(route) { IstanbulTraffic.relevant(route) }) {
-                                key(route) { IstanbulTrafficPanel() }
-                            }
-                            if (history != null && !ui.approximatePreview && route.distanceM >= 500) {
-                                val version by history.version.collectAsStateWithLifecycle()
-                                key(route, version) { HistoryComparison { history.compareHistory(route) } }
-                            }
+                        if (route != null && !locked && !ui.loading && !ui.cachedPreview &&
+                            history != null && !ui.approximatePreview && route.distanceM >= 500
+                        ) {
+                            val version by history.version.collectAsStateWithLifecycle()
+                            key(route, version) { HistoryComparison { history.compareHistory(route) } }
                         }
                     },
                     canOpenExternal = !locked,
@@ -1103,7 +1098,6 @@ internal fun RouteCard(
         }
         installed
     }
-    val debuggable = remember { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
     var menuOpen by remember(locked) { mutableStateOf(false) }
     val now by rememberNowMs()
     val previewDurationS = route.durationS.toInt() + ui.historyDelayS
@@ -1243,12 +1237,6 @@ internal fun RouteCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip(stringResource(R.string.opt_no_highway), options.avoidHighways, { onOptions(options.copy(avoidHighways = !options.avoidHighways)) }, Modifier.weight(1f))
                     OptionChip(stringResource(R.string.opt_no_toll), options.avoidTolls, { onOptions(options.copy(avoidTolls = !options.avoidTolls)) }, Modifier.weight(1f))
-                }
-            }
-            if (debuggable && !ui.cachedPreview && !locked) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionChip(stringResource(R.string.debug_sim_1x), false, { DebugSim.start(route, 1); onStart() }, Modifier.weight(1f))
-                    OptionChip(stringResource(R.string.debug_sim_4x), false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
                 }
             }
             comparison()

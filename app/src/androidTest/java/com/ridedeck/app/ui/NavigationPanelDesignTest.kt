@@ -33,7 +33,6 @@ import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
 import com.ridedeck.app.data.RouteHistory
-import com.ridedeck.app.data.IstanbulIndex
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -98,23 +97,6 @@ class NavigationPanelDesignTest {
         compose.onNode(hasTestTag("map-history-result") and hasText(formatDistance(500), substring = true))
             .assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, reads) }
-    }
-
-    @Test fun cityIndexRequiresATapAndShowsTheActualValue() {
-        var calls = 0
-        render(340.dp, 260.dp) {
-            androidx.compose.foundation.layout.Column {
-                IstanbulTrafficPanel {
-                    calls++
-                    IstanbulIndex(54, System.currentTimeMillis() - 2000)
-                }
-            }
-        }
-        compose.runOnIdle { assertEquals(0, calls) }
-        compose.onNodeWithTag("map-istanbul-request").assertHeightIsAtLeast(64.dp).performClick()
-        compose.onNode(hasTestTag("map-istanbul-result") and hasText("54/99", substring = true))
-            .assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, calls) }
     }
 
     @Test fun reroutingTakesPrecedenceOverTheLocalSlowdown() {

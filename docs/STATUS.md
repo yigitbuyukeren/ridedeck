@@ -16,7 +16,8 @@ Güncel kurallar kökteki `AGENTS.md`, saha/yayın kapıları [RELEASE_READINESS
 
 - **Kalıcı hız hafızası** · `trips.db` v3 (`speed_memory`) tablosu tamamlanan sürüşlerden yönlü yol hücresi hızlarını cihaz içinde saklar (son 90 gün), mevcut geçmişi açılışta geriye dönük doldurur ve sürüş/geçmiş silindiğinde temizler.
 - **Otomatik ETA** · Rota önizlemesi, alternatif seçimi, sürüş başlangıcı ve yeniden rota sırasında tüm rota (200 km’ye kadar) için en az 3 farklı günden eşleşen gecikme otomatik hesaplanıp önizleme ve sürüş varış süresine yansıtılır; canlı yavaşlama penceresiyle çift sayılmaz ve sıkışık kesim geçildikçe azalır.
-- **Doğrulama** · 977 debug JVM testi, Lint (0 hata) ve Android API 35 emülatöründe 7 navigasyon paneli testi geçti. Gerçek sürüş doğrulaması ve mağaza yayını yapılmadı.
+- **Sadeleştirme** · Rota kartındaki İBB şehir endeksi ve debug simülasyon (1×/4×) düğmeleri kaldırıldı.
+- **Doğrulama** · 975 debug JVM testi, Lint (0 hata), Android API 35 emülatöründe 6 navigasyon paneli testi ve imzalı release APK derlemesi geçti. Gerçek sürüş doğrulaması ve mağaza yayını yapılmadı.
 
 ## 2026-12-29 — Trafik ve varış tahmini (henüz yayımlanmadı)
 

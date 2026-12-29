@@ -32,8 +32,6 @@
     <string name="speed_trips_hint">Trips ›</string>
     <string name="speed_trips_action">Open trip history</string>
     <string name="phone_perm_denied_body">Contacts permission was denied permanently. Open system settings to allow it.</string>
-    <string name="debug_sim_1x">Simulate (1x)</string>
-    <string name="debug_sim_4x">Simulate (4x)</string>
     <string name="unit_m">m</string>
     <string name="unit_ft">ft</string>
     <string name="unit_km">km</string>

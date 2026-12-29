@@ -31,7 +31,7 @@ Navigasyon açıkken güvenli bir yerde dur. Yol üzerindeki bir istasyonu seç 
 
 Başlangıçta konum izni yeterli. Müzik kontrolü veya mesajların sesli okunması için bildirim erişimi verebilirsin. Rehber ve arama özellikleri ayrı izinler ister. Bazı işlevler için RideDeck’i varsayılan telefon uygulaması seçmen gerekir.
 
-Yolculuk geçmişi ve kayıtlı yerler cihazda saklanır. Harita istekleri, arama metinleri, rota noktaları ve konuma dayalı sorgular üçüncü taraf hizmetlere gider. İstanbul geneli trafik endeksini istediğinde İBB’ye koordinat içermeyen bir sorgu gönderilir. Bu hizmetler IP adresini görebilir. RideDeck, MapLibre, OpenStreetMap verileri, OpenFreeMap, Nominatim ve Valhalla kullanır. [Veri kaynakları ve lisanslar](NOTICE)
+Yolculuk geçmişi ve kayıtlı yerler cihazda saklanır. Harita istekleri, arama metinleri, rota noktaları ve konuma dayalı sorgular üçüncü taraf hizmetlere gider. Bu hizmetler IP adresini görebilir. RideDeck, MapLibre, OpenStreetMap verileri, OpenFreeMap, Nominatim ve Valhalla kullanır. [Veri kaynakları ve lisanslar](NOTICE)
 
 **İnternet yokken** harita yüklenmese bile kayıtlı GPS izini görebilirsin. Rota hesaplamak veya rotayı yenilemek için internet gerekir. Önceden indirilmiş bölgeler korunur. Yeni harita indirmeleri şimdilik kapalıdır.
 
